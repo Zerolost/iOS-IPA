@@ -1,0 +1,97 @@
+name: TelegramRouter
+
+options:
+  bundleIdPrefix: com.minis
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  generateEmptyDirectories: false
+  settingPresets: all
+  xcodeVersion: "26.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    SDKROOT: iphoneos
+    SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ONLY_ACTIVE_ARCH: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    EXPANDED_CODE_SIGN_IDENTITY: ""
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    PROVISIONING_PROFILE_SPECIFIER: ""
+    PROVISIONING_PROFILE: ""
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
+    GENERATE_INFOPLIST_FILE: NO
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
+    GCC_TREAT_WARNINGS_AS_ERRORS: NO
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+      ENABLE_NS_ASSERTIONS: NO
+      DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
+
+packages:
+  SwiftZip:
+    url: https://github.com/SwiftZip/SwiftZip.git
+    exactVersion: 0.0.5
+  TDLibFramework:
+    url: https://github.com/Swiftgram/TDLibFramework.git
+    exactVersion: 1.8.69-ad2c1516
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui.git
+    exactVersion: 2.4.1
+
+targets:
+  TelegramRouter:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources
+        excludes:
+          - "**/.DS_Store"
+          - "**/*.md"
+          - "**/Info.plist"
+      - path: Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: TelegramRouter
+        PRODUCT_BUNDLE_IDENTIFIER: app.carambola5307.spinach7929
+        INFOPLIST_FILE: Resources/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Sandbox/TelegramRouter-Bridging-Header.h
+        OTHER_LDFLAGS: "-ObjC"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.0.0"
+    dependencies:
+      - package: SwiftZip
+        product: SwiftZip
+      - package: TDLibFramework
+        product: TDLibFramework
+      - package: MarkdownUI
+        product: MarkdownUI
+
+schemes:
+  TelegramRouter:
+    build:
+      targets:
+        TelegramRouter: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
