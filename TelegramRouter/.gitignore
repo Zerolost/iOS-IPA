@@ -1,0 +1,14 @@
+# 忽略构建产物与本机凭据
+build/
+dist/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserdata/
+.DS_Store
+*.ipa
+*.app/
+*.log
+router-config.json
+router-log.json
+.env
