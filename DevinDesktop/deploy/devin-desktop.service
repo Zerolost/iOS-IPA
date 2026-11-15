@@ -1,0 +1,18 @@
+[Unit]
+Description=Devin Desktop local Direct Connect service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/devin-desktop
+ExecStart=%h/devin-desktop/.venv/bin/python -m server --host 127.0.0.1 --port 8765 --data-dir %h/.devin-desktop --storage fernet
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

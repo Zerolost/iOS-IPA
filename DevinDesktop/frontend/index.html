@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#101b2e">
+  <title>Devin Local · 直连工作台</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+  <div class="shell">
+    <aside class="sidebar glass">
+      <a class="brand" href="#overview"><span class="brand-icon">d<span>↗</span></span><span>devin<span class="brand-sub">LOCAL WORKSPACE</span></span></a>
+      <div class="workspace-pill"><span class="status-dot"></span><span>本地工作区</span><span class="pill-end">LOCAL</span></div>
+      <nav aria-label="主导航">
+        <a href="#overview" data-nav="overview"><span class="nav-icon">◈</span>运行概览</a>
+        <a href="#accounts" data-nav="accounts"><span class="nav-icon">◎</span>账号轮巡<span class="nav-count" id="account-count">0</span></a>
+        <a href="#usage" data-nav="usage"><span class="nav-icon">▥</span>用量统计</a>
+        <a href="#connect" data-nav="connect"><span class="nav-icon">⌘</span>协议与接入</a>
+        <a href="#deploy" data-nav="deploy"><span class="nav-icon">▣</span>本地部署</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="local-note"><span class="shield">◇</span><strong>你的设备，你的控制台</strong><p>只走模型接口<br>不创建 Devin 网页任务</p></div>
+        <button id="logout" class="text-button hidden">退出管理</button>
+        <div class="version"><span>DEVIN LOCAL</span><span id="version">3.0</span></div>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar"><div class="breadcrumb">工作区 <span>/</span> <strong id="breadcrumb">运行概览</strong></div><div class="top-actions"><span id="connection" class="connection"><span class="status-dot muted"></span>等待连接</span><button id="refresh" class="icon-button" title="刷新数据" aria-label="刷新数据">↻</button></div></header>
+      <div id="preview-banner" class="notice hidden">界面预览 · 当前为明确标记的示例数据，不代表真实账号或消耗。</div>
+      <section id="page" aria-live="polite"></section>
+      <footer>模型直连 <span>·</span> 凭据留在本地 <span>·</span> 统计来自上游用量字段 <span class="footer-time" id="updated"></span></footer>
+    </main>
+  </div>
+  <dialog id="login-dialog" class="modal glass"><form id="login-form"><div class="modal-symbol">⌘</div><p class="eyebrow">LOCAL ACCESS</p><h2>连接你的工作台</h2><p class="muted-text">使用本地服务生成的管理密钥登录。密钥仅用于本机认证，不保存在浏览器存储中。</p><label for="admin-key">本地管理密钥</label><input id="admin-key" name="key" type="password" autocomplete="off" placeholder="粘贴本地管理密钥" required><p id="login-error" class="form-error" role="alert"></p><button class="primary full" type="submit">连接工作台 <span>↗</span></button><p class="form-hint">密钥文件路径会在服务启动时显示。</p></form></dialog>
+  <dialog id="account-dialog" class="modal glass"><form id="account-form"><button type="button" class="close-button" data-close="account-dialog" aria-label="关闭">×</button><p class="eyebrow">ACCOUNT POOL</p><h2>添加直连账号</h2><p class="muted-text">导入现有 CLI 凭据到本地账号池。网页登录授权入口以当前服务支持情况为准。</p><label for="account-label">账号备注</label><input id="account-label" name="label" placeholder="例如：个人账号" maxlength="80"><label for="account-token">CLI Token</label><textarea id="account-token" name="token" rows="3" autocomplete="off" spellcheck="false" placeholder="CLI 原始 JWT 或 devin-session-token$…" required></textarea><p class="form-hint">不会在页面列表、用量记录或日志中显示凭据。</p><p id="account-error" class="form-error" role="alert"></p><button class="primary full" type="submit">保存到本地账号池 <span>＋</span></button></form></dialog>
+  <dialog id="confirm-dialog" class="modal glass"><form id="confirm-form"><p class="eyebrow">CONFIRM ACTION</p><h2>移除这个账号？</h2><p class="muted-text" id="confirm-text"></p><div class="button-row"><button class="secondary" type="button" data-close="confirm-dialog">取消</button><button class="danger" type="submit">移除本地凭据</button></div></form></dialog>
+  <div id="toast" class="toast glass hidden" role="status"></div>
+</body>
+</html>

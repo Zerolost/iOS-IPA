@@ -1,0 +1,135 @@
+name: Build Devin IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_version:
+        description: "Xcode 版本"
+        required: false
+        default: "26.6"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SCHEME: Devin
+  PROJECT_NAME: Devin
+  SUBDIR: Devin
+  XCODE_VERSION_PREF: ${{ inputs.xcode_version || '26.6' }}
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: Devin
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: Devin
+          sparse-checkout-cone-mode: true
+
+      - name: Select Xcode 26
+        id: xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREF="${XCODE_VERSION_PREF}"
+          CAND="/Applications/Xcode_${PREF}.app"
+          [ -d "$CAND" ] || CAND=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          [ -n "$CAND" ] || CAND=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n1)
+          sudo xcode-select -s "${CAND}/Contents/Developer"
+          sudo xcodebuild -runFirstLaunch || true
+          xcodebuild -version
+          SDK_VER=$(xcodebuild -showsdks | grep -oE 'iphoneos[0-9.]+' | head -n1 | sed 's/iphoneos//')
+          case "$SDK_VER" in
+            2[6-9].*|3*) echo "iOS SDK OK: $SDK_VER" ;;
+            *) echo "::error::需要 iOS 26+ SDK，当前 ${SDK_VER}"; exit 1 ;;
+          esac
+
+      - name: Install XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null 2>&1 || {
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          }
+          xcodegen --version
+
+      - name: Generate project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml --project .
+          xcodebuild -list -project "${PROJECT_NAME}.xcodeproj"
+
+      - name: Build (unsigned, Release)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/DerivedData
+          xcodebuild \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            -derivedDataPath build/DerivedData \
+            build 2>&1 | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -n1)
+          if [ -z "${APP}" ]; then
+            echo "::error::未找到 .app"
+            tail -n 150 build/xcodebuild.log || true
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP}/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "${APP}/Info.plist"
+          rm -rf build/Payload build/ipa
+          mkdir -p build/Payload build/ipa
+          cp -R "${APP}" build/Payload/
+          rm -rf "build/Payload/$(basename "${APP}")/_CodeSignature"
+          (cd build && zip -qry "ipa/${PROJECT_NAME}-unsigned.ipa" Payload)
+          shasum -a 256 "build/ipa/${PROJECT_NAME}-unsigned.ipa" > build/ipa/SHA256SUMS.txt
+          ls -lh build/ipa/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Devin-unsigned-ipa
+          path: |
+            Devin/build/ipa/*.ipa
+            Devin/build/ipa/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: devin-xcodebuild-log
+          path: Devin/build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7

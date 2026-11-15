@@ -1,0 +1,14 @@
+build/
+build-local/
+*.xcodeproj/
+*.xcworkspace/
+signing/
+_swift_backup/
+__pycache__/
+*.pyc
+*.o
+*.so
+*.ipa
+*.p12
+*.mobileprovision
+Resources/Info.plist

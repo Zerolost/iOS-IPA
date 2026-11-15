@@ -1,0 +1,36 @@
+name: Devin
+display_name: Devin
+bundle_id: com.zerolost.devinapp
+version: "3.0"
+build: "13"
+min_ios: "17.0"
+language: objc
+sources: [Sources/*.m]
+frameworks: [UIKit, WebKit, Foundation, AVFoundation, CoreGraphics, QuartzCore]
+cflags: [-Wall, -Wextra, -Werror, -Wno-unused-parameter]
+resources: [Resources/auth-capture.js, Resources/auth-trace.js, Resources/diagnostics.js, Resources/Icons/*.png]
+info:
+  CFBundleDisplayName: Devin
+  CFBundleIcons:
+    CFBundlePrimaryIcon:
+      CFBundleIconFiles: [AppIcon60x60]
+  CFBundleIcons~ipad:
+    CFBundlePrimaryIcon:
+      CFBundleIconFiles: [AppIcon60x60, AppIcon76x76]
+  CFBundleIconFiles: [AppIcon60x60]
+  UIBackgroundModes: [audio]
+  CFBundleURLTypes:
+    - CFBundleURLName: com.zerolost.devinapp.devin
+      CFBundleURLSchemes: [devin]
+  UIApplicationSceneManifest:
+    UIApplicationSupportsMultipleScenes: false
+  UILaunchScreen: {}
+  NSAppTransportSecurity:
+    NSAllowsArbitraryLoads: true
+    NSAllowsLocalNetworking: true
+  UISupportedInterfaceOrientations:
+    - UIInterfaceOrientationPortrait
+    - UIInterfaceOrientationLandscapeLeft
+    - UIInterfaceOrientationLandscapeRight
+sign:
+  mode: adhoc

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "devin-desktop-local"
+version = "0.1.0"
+description = "Local desktop Direct Connect protocol adapter"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+encrypted = ["cryptography>=42,<47"]
+
+[project.scripts]
+devin-desktop = "server.app:main"
+
+[tool.setuptools]
+packages = ["server"]
+
+[tool.setuptools.package-data]
+server = ["API.md"]

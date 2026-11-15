@@ -1,0 +1,162 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_version:
+        description: "Xcode 版本"
+        required: false
+        default: "26.6"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SCHEME: TelegramRouter
+  PROJECT_NAME: TelegramRouter
+  XCODE_VERSION_PREF: ${{ inputs.xcode_version || '26.6' }}
+
+jobs:
+  build:
+    name: Build unsigned IPA (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: TelegramRouter
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: TelegramRouter
+          sparse-checkout-cone-mode: true
+
+      - name: Select Xcode 26
+        id: xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "--- Available Xcodes ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null | sort -V || true
+          PREF="${XCODE_VERSION_PREF}"
+          CAND=""
+          if [ -d "/Applications/Xcode_${PREF}.app" ]; then CAND="/Applications/Xcode_${PREF}.app"; fi
+          if [ -z "$CAND" ]; then CAND=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true); fi
+          if [ -z "$CAND" ]; then CAND=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n1 || true); fi
+          if [ -z "$CAND" ]; then CAND="$(xcode-select -p | sed 's#/Contents/Developer##')"; fi
+          echo "Selected: $CAND"
+          sudo xcode-select -s "${CAND}/Contents/Developer"
+          sudo xcodebuild -runFirstLaunch || true
+          xcodebuild -version
+          SDK_VER=$(xcodebuild -showsdks | grep -oE 'iphoneos[0-9.]+' | head -n1 | sed 's/iphoneos//')
+          echo "sdk_version=${SDK_VER}" >> "$GITHUB_OUTPUT"
+          echo "xcode_path=${CAND}" >> "$GITHUB_OUTPUT"
+          case "$SDK_VER" in
+            26.*|2[7-9].*|3*) echo "iOS SDK OK: $SDK_VER" ;;
+            *) echo "::error::需要 iOS 26+ SDK，当前 ${SDK_VER}"; exit 1 ;;
+          esac
+
+      - name: Install XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then xcodegen --version; exit 0; fi
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          xcodegen --version
+
+      - name: Generate project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml --project .
+          xcodebuild -list -project "${PROJECT_NAME}.xcodeproj"
+
+      - name: Build (unsigned, Release)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p build/DerivedData
+          xcodebuild \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            -derivedDataPath build/DerivedData \
+            build 2>&1 | tee build/xcodebuild.log
+          echo "exit=${PIPESTATUS[0]}"
+
+      - name: Package unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -n1)
+          if [ -z "${APP}" ]; then
+            echo "::error::未找到 .app"
+            tail -n 120 build/xcodebuild.log || true
+            exit 1
+          fi
+          echo "APP=${APP}"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP}/Info.plist" || true
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "${APP}/Info.plist" || true
+          rm -rf build/Payload build/ipa
+          mkdir -p build/Payload build/ipa
+          cp -R "${APP}" build/Payload/
+          rm -rf "build/Payload/$(basename "${APP}")/_CodeSignature" || true
+          (cd build && zip -qry "ipa/${PROJECT_NAME}-unsigned.ipa" Payload)
+          shasum -a 256 "build/ipa/${PROJECT_NAME}-unsigned.ipa" > build/ipa/SHA256SUMS.txt
+          ls -lh build/ipa/
+          unzip -l "build/ipa/${PROJECT_NAME}-unsigned.ipa" | head -n 20
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelegramRouter-unsigned-ipa
+          path: |
+            TelegramRouter/build/ipa/*.ipa
+            TelegramRouter/build/ipa/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: TelegramRouter/build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## TelegramRouter build"
+            echo "| key | value |"
+            echo "|---|---|"
+            echo "| runner | ${{ matrix.runner }} |"
+            echo "| xcode | ${{ steps.xcode.outputs.xcode_path }} |"
+            echo "| iphoneos SDK | ${{ steps.xcode.outputs.sdk_version }} |"
+            echo ""
+            echo "产物：\`TelegramRouter-unsigned-ipa\`（Actions → 本次 run → Artifacts）"
+          } >> "$GITHUB_STEP_SUMMARY"

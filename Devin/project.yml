@@ -1,0 +1,86 @@
+name: Devin
+options:
+  bundleIdPrefix: com.zerolost
+  deploymentTarget:
+    iOS: '17.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    SDKROOT: iphoneos
+    SUPPORTED_PLATFORMS: iphoneos
+    TARGETED_DEVICE_FAMILY: 1,2
+    ARCHS: arm64
+    CLANG_ENABLE_OBJC_ARC: true
+    CLANG_ENABLE_MODULES: true
+    GCC_TREAT_WARNINGS_AS_ERRORS: true
+    OTHER_CFLAGS:
+    - $(inherited)
+    - -Wall
+    - -Wextra
+    - -Wno-unused-parameter
+    CODE_SIGNING_ALLOWED: false
+    CODE_SIGNING_REQUIRED: false
+    CODE_SIGN_IDENTITY: ''
+    DEVELOPMENT_TEAM: ''
+    GENERATE_INFOPLIST_FILE: false
+targets:
+  Devin:
+    type: application
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources:
+    - path: Sources
+    - path: Resources/Assets.xcassets
+    - path: Resources/auth-capture.js
+      buildPhase: resources
+    - path: Resources/auth-trace.js
+      buildPhase: resources
+    - path: Resources/diagnostics.js
+      buildPhase: resources
+    dependencies:
+    - sdk: UIKit.framework
+    - sdk: WebKit.framework
+    - sdk: Foundation.framework
+    - sdk: AVFoundation.framework
+    - sdk: CoreGraphics.framework
+    - sdk: QuartzCore.framework
+    - sdk: Security.framework
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Devin
+        UIBackgroundModes:
+        - audio
+        CFBundleURLTypes:
+        - CFBundleURLName: com.zerolost.devinapp.devin
+          CFBundleURLSchemes:
+          - devin
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations:
+        - UIInterfaceOrientationPortrait
+        - UIInterfaceOrientationLandscapeLeft
+        - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_NAME: Devin
+        PRODUCT_BUNDLE_IDENTIFIER: com.zerolost.devinapp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: '3.0'
+        CURRENT_PROJECT_VERSION: '13'
+        LD_RUNPATH_SEARCH_PATHS:
+        - $(inherited)
+        - '@executable_path/Frameworks'
+schemes:
+  Devin:
+    build:
+      targets:
+        Devin: all
+    run:
+      config: Debug
+    archive:
+      config: Release
