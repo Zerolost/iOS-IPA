@@ -1,0 +1,251 @@
+import Foundation
+
+// 服务编排：本地 OpenAI 端点 → Devin 上游（网页登录态优先）。
+
+final class ProxyService {
+  static let shared = ProxyService()
+
+  struct LogLine: Identifiable {
+    let id = UUID()
+    let time = Date()
+    let text: String
+    let failed: Bool
+  }
+
+  private(set) var running = false
+  private(set) var port: UInt16 = 8788
+  private var server: HTTPServer?
+  private var log: [LogLine] = []
+  private let logQueue = DispatchQueue(label: "devin.log")
+
+  var onChange: (() -> Void)?
+
+  private let kPort = "devin.port"
+  private let kTimeout = "devin.timeout"
+  private let kLocalToken = "devin.localToken"
+
+  var timeout: Double {
+    get {
+      let v = UserDefaults.standard.double(forKey: kTimeout)
+      return v > 0 ? v : 900
+    }
+    set { UserDefaults.standard.set(newValue, forKey: kTimeout) }
+  }
+
+  var localToken: String {
+    get { UserDefaults.standard.string(forKey: kLocalToken) ?? "" }
+    set { UserDefaults.standard.set(newValue, forKey: kLocalToken) }
+  }
+
+  var preferredPort: UInt16 {
+    get {
+      let v = UserDefaults.standard.integer(forKey: kPort)
+      return v > 0 ? UInt16(clamping: v) : 8788
+    }
+    set { UserDefaults.standard.set(Int(newValue), forKey: kPort) }
+  }
+
+  var endpoint: String { "http://127.0.0.1:\(port)/v1" }
+  var logs: [LogLine] { logQueue.sync { log } }
+
+  private func note(_ text: String, failed: Bool = false) {
+    logQueue.sync {
+      log.append(LogLine(text: text, failed: failed))
+      if log.count > 200 { log.removeFirst(log.count - 200) }
+    }
+    DispatchQueue.main.async { self.onChange?() }
+  }
+
+  // MARK: 生命周期
+
+  func start() {
+    guard !running else { return }
+    bind(preferredPort)
+  }
+
+  private func bind(_ tryPort: UInt16) {
+    let s = HTTPServer { [weak self] req in
+      guard let self else { return .json(["error": "gone"], status: 500) }
+      return self.route(req)
+    }
+    s.onState = { [weak self] ok in
+      guard let self else { return }
+      if ok {
+        self.port = tryPort
+        self.running = true
+        self.note("监听 \(self.endpoint)")
+      } else if tryPort == self.preferredPort {
+        self.note("端口 \(tryPort) 占用，换端口重试", failed: true)
+        self.bind(UInt16.random(in: 18800...18899))
+        return
+      } else {
+        self.running = false
+        self.note("启动失败：无可用端口", failed: true)
+      }
+      DispatchQueue.main.async { self.onChange?() }
+    }
+    do {
+      try s.start(port: tryPort)
+      server = s
+    } catch {
+      running = false
+      note("启动失败：\(error.localizedDescription)", failed: true)
+    }
+  }
+
+  func stop() {
+    server?.stop()
+    server = nil
+    running = false
+    note("已停止")
+    DispatchQueue.main.async { self.onChange?() }
+  }
+
+  func verify() async -> String {
+    guard let client = DevinClient.current() else { return "未登录：请先登录 devin.ai 或在设置里填 API Key" }
+    do {
+      _ = try await client.verify()
+      return client.lane == .web ? "网页登录态可用" : "API Key 可用"
+    } catch let e as DevinClient.UpstreamError {
+      if e.status == 401 || e.status == 403 { return "凭据失效（\(e.status)），请重新登录 devin.ai" }
+      return "验证失败：\(e.message)"
+    } catch {
+      return "验证失败：\(error.localizedDescription)"
+    }
+  }
+
+  // MARK: 路由
+
+  private func route(_ req: HTTPServer.Request) -> HTTPServer.Response {
+    if req.method == "OPTIONS" { return .json([:], status: 204) }
+
+    if !localToken.isEmpty {
+      let auth = req.header("authorization") ?? ""
+      let given = auth.lowercased().hasPrefix("bearer ") ? String(auth.dropFirst(7)) : auth
+      if given != localToken {
+        return .json(["error": ["message": "invalid local token", "type": "auth_error"]], status: 401)
+      }
+    }
+
+    switch (req.method, req.path) {
+    case ("GET", "/"), ("GET", "/health"):
+      let c = DevinClient.current()
+      return .json([
+        "ok": c != nil,
+        "service": "devin2api",
+        "endpoint": endpoint,
+        "lane": c?.lane == .web ? "web-session" : (c?.lane == .apiKey ? "api-key" : "none"),
+        "model": OpenAIBridge.modelID,
+      ])
+    case ("GET", "/v1/models"), ("GET", "/models"):
+      return .json(OpenAIBridge.models())
+    case ("POST", "/v1/chat/completions"), ("POST", "/chat/completions"):
+      return chat(req)
+    case (_, let p) where p.hasPrefix("/v1/sessions/") || p.hasPrefix("/v1/tasks/"):
+      let id = p.split(separator: "/").last.map(String.init) ?? ""
+      return passthrough(id: id)
+    default:
+      return .json(["error": ["message": "not found: \(req.path)", "type": "invalid_request_error"]], status: 404)
+    }
+  }
+
+  private func passthrough(id: String) -> HTTPServer.Response {
+    guard let client = DevinClient.current() else {
+      return .json(["error": "no credential"], status: 401)
+    }
+    let sem = DispatchSemaphore(value: 0)
+    var payload: [String: Any] = [:]
+    var code = 200
+    Task {
+      do {
+        payload = try await client.detail(id)
+      } catch {
+        code = 502
+        payload = ["error": error.localizedDescription]
+      }
+      sem.signal()
+    }
+    _ = sem.wait(timeout: .now() + 40)
+    return .json(payload, status: code)
+  }
+
+  private func chat(_ req: HTTPServer.Request) -> HTTPServer.Response {
+    let body = req.json
+    guard let messages = body["messages"] as? [[String: Any]] else {
+      return .json(["error": ["message": "messages is required", "type": "invalid_request_error"]], status: 400)
+    }
+    let prompt = OpenAIBridge.prompt(from: messages)
+    guard !prompt.isEmpty else {
+      return .json(["error": ["message": "empty prompt", "type": "invalid_request_error"]], status: 400)
+    }
+    guard let client = DevinClient.current() else {
+      return .json(["error": ["message": "未登录：先打开 App 登录 devin.ai，或填 API Key", "type": "auth_error"]], status: 401)
+    }
+
+    let wantStream = (body["stream"] as? Bool) ?? false
+    let timeout = self.timeout
+    note("→ \(prompt.count > 60 ? String(prompt.prefix(60)) + "…" : prompt) [\(client.lane == .web ? "web" : "key")]")
+
+    if !wantStream {
+      let sem = DispatchSemaphore(value: 0)
+      var result: HTTPServer.Response = .json([:], status: 500)
+      Task {
+        do {
+          let id = try await client.startTask(prompt: prompt)
+          self.note("session \(id.prefix(12)) 已建，轮询中")
+          let done = try await client.wait(id, timeout: timeout)
+          let text = DevinClient.text(done)
+          let st = DevinClient.status(done)
+          self.note("← \(st.isEmpty ? "unknown" : st) · \(text.count) 字", failed: text.isEmpty)
+          var payload = OpenAIBridge.completion(
+            text.isEmpty ? "（Devin 未返回文本，状态：\(st.isEmpty ? "未知" : st)）" : text,
+            prompt: prompt, sessionID: id)
+          payload["devin_session_id"] = id
+          result = .json(payload)
+        } catch {
+          self.note("✗ \(error.localizedDescription)", failed: true)
+          result = .json(["error": ["message": error.localizedDescription, "type": "upstream_error"]], status: 502)
+        }
+        sem.signal()
+      }
+      _ = sem.wait(timeout: .now() + timeout + 30)
+      return result
+    }
+
+    var resp = HTTPServer.Response()
+    resp.headers["Content-Type"] = "text/event-stream; charset=utf-8"
+    resp.stream = { write, finish in
+      Task {
+        var streamID = "chatcmpl-\(UUID().uuidString.prefix(24))"
+        write(OpenAIBridge.chunk("", done: false, id: streamID))
+        do {
+          let sid = try await client.startTask(prompt: prompt)
+          streamID = "chatcmpl-\(sid)"
+          self.note("session \(sid.prefix(12)) 已建（流式）")
+          var sent = 0
+          _ = try await client.wait(sid, timeout: timeout) { s in
+            let all = DevinClient.allText(s)
+            if all.count > sent {
+              let start = all.index(all.startIndex, offsetBy: sent)
+              sent = all.count
+              write(OpenAIBridge.chunk(String(all[start...]), done: false, id: streamID))
+            }
+          }
+          let finalState = try await client.detail(sid)
+          let full = DevinClient.text(finalState)
+          if full.count > sent {
+            let start = full.index(full.startIndex, offsetBy: sent)
+            write(OpenAIBridge.chunk(String(full[start...]), done: false, id: streamID))
+          }
+          self.note("← 流式完成")
+        } catch {
+          self.note("✗ \(error.localizedDescription)", failed: true)
+          write(OpenAIBridge.chunk("错误：\(error.localizedDescription)", done: false, id: streamID))
+        }
+        write(OpenAIBridge.chunk("", done: true, id: streamID))
+        finish()
+      }
+    }
+    return resp
+  }
+}
