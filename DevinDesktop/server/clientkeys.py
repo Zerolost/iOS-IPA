@@ -112,7 +112,7 @@ class ClientKeyStore:
       for row in self.rows:
         if row["enabled"] and secrets.compare_digest(row["hash"], digest):
           row["last_used_at"] = time.time()
-          return dict(row)
+          return self._public(row)
     return None
 
   def check_rate(self, key_id: str, rpm: int, now: float | None = None) -> float:

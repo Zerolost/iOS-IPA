@@ -149,6 +149,6 @@ test_stream_forwarded (test_workbuddy.WorkBuddyTests.test_stream_forwarded) ... 
 test_token_header_requires_loopback_route (test_workbuddy.WorkBuddyTests.test_token_header_requires_loopback_route) ... ok
 
 ----------------------------------------------------------------------
-Ran 149 tests in 35.658s
+Ran 149 tests in 35.527s
 
 OK

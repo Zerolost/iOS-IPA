@@ -2,13 +2,13 @@
 
 2026-11-17，Alpine Linux / Python 3.12。
 
-- 完整后端回归：**144 项通过**。命令：`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v`。
+- 完整后端回归：**149 项通过**。命令：`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v`。
 - TypeScript 严格编译通过，`frontend/app.js` 与 `app.ts` 同步。
 - Devin 本机 HTTP mock：Chat / Responses / Anthropic 的 JSON 与 SSE；额度耗尽时同一请求自动换到下一个账号并成功；取消/超时/空闲超时/连接失败不进入冷却。Chat 的 `incremental` 模式在 EOS 前收到文本块，默认聚合模式仍等完整校验。
 - 空转防护：连续空帧、超量帧、静默上游、重复请求和工具循环均有回归测试。
 - WorkBuddy 本机 HTTP mock：JSON 透传、SSE 逐行转发、401 自动刷新并重试一次、缺失 token 返回 503、token 头仅限回环路由。
 - 客户端 Key：创建时仅返回一次密钥、磁盘只存哈希、模型白名单、RPM 429 + Retry-After、撤销立即生效、不能访问管理接口。
-- 权重：3:1 权重经 400 次分配精确得到 300/100；1–100 边界校验。
+- 权重：3:1 权重经 400 次分配精确得到 300/100；1–100 边界校验；连续失败降低优先级，取消不计失败。
 - 指标/审计：`/api/metrics`、`/metrics`、`/api/audit` 可用且不泄露凭据；管理操作有记录。
 - 网页验收：登录、账号状态、只读检查、权重、恢复、WorkBuddy 卡、客户端 Key 创建与一次性密钥展示、运维指标卡均实际渲染。
 - 配置迁移、账本完整性、每日统计、Fernet、部署文件语法和 README 相对链接检查通过。
