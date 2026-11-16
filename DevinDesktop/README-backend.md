@@ -123,9 +123,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 -Venv -Encrypted
 
 Direct 使用 `chisel / 3000.2.17 / trueOS`，可用 `--client-os ios` 明确覆写。默认主机为 `https://server.codeium.com`；TLS 证书正常校验、不跟随重定向、不继承环境代理、不带浏览器 cookie。`--upstream-base http://127.0.0.1:PORT` 仅用于本机 mock。Content-Type、Connect flags、大小上限、protobuf 截断、EOS、工具选择违约与权限错误都会校验。上游原始 error message 不回显，避免其中包含凭据。
 
+## 账号轮巡、冷却与循环防护
+
+新请求按模型选择一个启用、健康且空闲的账号。额度耗尽（`quota_exhausted`）和登录失效（401）会在同一请求内自动切换到下一个账号，最多尝试 3 个；这两类拒绝发生在上游推理之前，不会产生重复计费。临时限流（429）按 `Retry-After` 冷却；模型权限拒绝只阻止该账号的对应模型。
+
+取消、总超时、空闲超时、连接失败不会让账号进入冷却，只记录最近错误，账号仍保持可用。真实上游长时间无数据时，`idle_timeout`（默认 20 秒，5..120）会中断请求。连续 2000 个空帧或超过 20 万帧返回 `upstream_stalled`；同一请求体 10 秒内超过 6 次返回 429 `possible_request_loop`；连续三轮相同工具调用返回 502 `upstream_tool_loop`；请求历史超过 200 轮返回 400 `conversation_too_long`。这些防护都不惩罚账号。
+
+额度耗尽的账号不会自动恢复；充值或换号后可在账号页点“恢复”，或调用 `POST /api/accounts/<id>/recover`。只读检查可点“只读检查”或调用 `POST /api/accounts/<id>/probe`。
+
 ## 账号轮巡、只读 keepalive 与用量
 
-每次新请求按 model 选择一个已启用、未冷却、该模型未被阻止的账号，每账号最多一个在途 lease；失败后本次请求结束，绝不重投另一个账号。401 进入 needs_login，不再自动调度，需删除并导入新 token。推理 403 只写入 blocked_models，其他模型仍可用；GetUserStatus 等账号级探测 403 阻止整个账号。429 遵循上游 Retry-After（秒数或 HTTP 日期），缺失时冷却 60 秒；其他上游失败冷却 15 秒，499 不惩罚健康状态。重复 release 幂等，不会清空后续请求的在途状态。这些状态和禁用设置在 Fernet 模式下持久化。账号去重目前按完整 token，不按上游身份合并。
+每次新请求按 model 选择一个已启用、未冷却、该模型未被阻止的账号，每账号最多一个在途 lease。额度耗尽（quota_exhausted）和 401 会在上游推理前拒绝时自动换到下一个账号，最多 3 个；一旦已经产生输出或属于超时/取消/连接失败，本次请求结束，不会跨账号重投。401 进入 needs_login；推理 403 只写入 blocked_models，其他模型仍可用；GetUserStatus 等账号级探测 403 阻止整个账号。429 遵循上游 Retry-After（秒数或 HTTP 日期），缺失时冷却 60 秒；其他上游失败冷却 15 秒，499、504 与连接失败不惩罚健康状态。重复 release 幂等，不会清空后续请求的在途状态。这些状态和禁用设置在 Fernet 模式下持久化。账号去重目前按完整 token，不按上游身份合并。
 
 keepalive 默认关闭。UI 可 PATCH `/api/settings` 为 `{"keepalive":true,"keepalive_interval":300}`，周期必须为 300..86400 秒。启用后等待完整周期，每轮仅对一个空闲健康账号调用只读 `GetUserStatus`；不生成 token、不创建网页 session、不触发推理。401/403/429 后阻止该账号的后续自动探测；一次用户明确发起并成功完成的推理可解除阻止。关闭时停止后续调度，已发出的只读调用可能仍完成。重启后会重新等待完整周期，没有补发探测。
 
@@ -150,6 +158,6 @@ python3 -m compileall -q server tests deploy
 python3 -m unittest discover -s tests -v
 ```
 
-测试只使用内存数据、临时目录和本机 HTTP mock，不访问真实账号。包括三协议请求/结果/SSE、真实 Connect wire、权限和 EOS、tool history、采样参数、账号轮巡与不重投、cookie/Origin/Host、body limit、PKCE code exchange、只读探测、Fernet 恢复和用量持久化。
+测试只使用内存数据、临时目录和本机 HTTP mock，不访问真实账号。包括三协议请求/结果/SSE、真实 Connect wire、权限和 EOS、tool history、采样参数、账号轮巡与额度换号、client key 限速、超时/取消不冷却、cookie/Origin/Host、body limit、PKCE code exchange、只读探测、Fernet 恢复和用量持久化。
 
 在此 Alpine / Python 3.12 环境实跑；Docker daemon、systemd、launchd 与 Windows PowerShell 未在此环境运行。部署文件提供可执行内容，不能将静态校验描述为跨平台实测。最终测试清单在 `tests/RESULTS.txt`。

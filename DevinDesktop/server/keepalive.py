@@ -41,7 +41,10 @@ class Keepalive:
       return
     error: APIError | None = None
     try:
-      self.app.client_factory(settings["direct_base_url"], min(settings["timeout"], 30), settings["client_os"]).probe(account.token)
+      probe_client = self.app.client_factory(settings["direct_base_url"], min(settings["timeout"], 30), settings["client_os"])
+      if type(probe_client).__name__ == "DirectClient":
+        probe_client.idle_timeout = settings["idle_timeout"]
+      probe_client.probe(account.token)
     except APIError as exc:
       error = exc
     except Exception:

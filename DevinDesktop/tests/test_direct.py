@@ -4,11 +4,12 @@ import io
 import json
 import struct
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from server.direct import DirectClient, RPC, blob, decode, encode, frame, integer, receive, session_token
+from server.direct import DirectClient, RPC, blob, decode, encode, frame, integer, receive, session_token, status_error
 from server.protocols import parse
 from server.types import APIError
 
@@ -104,6 +105,10 @@ class DirectTests(unittest.TestCase):
       receive(io.BytesIO(wire), request())
     self.assertEqual((caught.exception.status, caught.exception.code), (403, "permission_denied"))
     self.assertNotIn(TOKEN, str(caught.exception))
+    quota_wire = stream(blob(3, "partial"), eos=json.dumps({"error": {"code": "permission_denied", "message": "daily usage quota has been exhausted"}}).encode())
+    with self.assertRaises(APIError) as quota:
+      receive(io.BytesIO(quota_wire), request())
+    self.assertEqual((quota.exception.status, quota.exception.code), (429, "quota_exhausted"))
 
   def test_malformed_and_truncated_streams_rejected(self) -> None:
     wires = [frame(blob(3, "no EOS")), frame(b"{}", 3), frame(b"{}", 2) + b"trailing", frame(b"[]", 2),
@@ -123,6 +128,16 @@ class DirectTests(unittest.TestCase):
     with self.assertRaises(APIError):
       receive(io.BytesIO(stream(blob(3, "no tool"))), request(True, tool_choice="required"))
 
+  def test_quota_error_classification_and_idle_timeout(self) -> None:
+    for status, message, expected in [(400, "failed_precondition: Your daily usage quota has been exhausted", "quota"),
+      (402, "", "quota"), (429, "Reached overall message rate limit; reset in 3 seconds", "rate")]:
+      with self.subTest(message=message):
+        error = status_error(status, "3", message)
+        if expected == "quota":
+          self.assertEqual((error.status, error.code), (429, "quota_exhausted"))
+        else:
+          self.assertEqual((error.status, error.code), (429, "resource_exhausted"))
+          self.assertEqual(error.retry_after, 3)
   def test_standalone_http_transport_uses_only_connect_rpc(self) -> None:
     observed: list[dict[str, Any]] = []
     class Mock(BaseHTTPRequestHandler):

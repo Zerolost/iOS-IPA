@@ -1,8 +1,9 @@
 "use strict";
-const state = { preview: new URLSearchParams(location.search).get('preview') === '1', authenticated: false, connected: false, page: 'overview', protocol: 'chat', status: {}, accounts: [], usage: {}, settings: {}, models: ['devin', 'swe-2-flash-medium'], updated: null, pendingRemoval: null };
+const state = { preview: new URLSearchParams(location.search).get('preview') === '1', authenticated: false, connected: false, page: 'overview', protocol: 'chat', status: {}, accounts: [], usage: {}, settings: {}, clientKeys: [], workbuddy: {}, metrics: {}, audit: [], models: ['devin', 'swe-2-flash-medium'], updated: null, pendingRemoval: null };
 let activeLoginID = null;
+let activeTest = null;
 const names = { overview: '运行概览', accounts: '账号轮巡', usage: '用量统计', connect: '协议与接入', deploy: '本地部署' };
-const labels = { healthy: '可用', ready: '可用', active: '可用', available: '可用', cooling: '冷却中', cooldown: '冷却中', expired: '需要登录', disabled: '已停用', invalid: '凭据无效', unknown: '待检查', pending: '待验证', permission_denied: '模型无权限', busy: '繁忙', needs_login: '需要重新登录', storage_error: '存储异常', unavailable: '暂不可用' };
+const labels = { healthy: '可用', ready: '可用', active: '可用', available: '可用', cooling: '冷却中', cooldown: '冷却中', expired: '需要登录', disabled: '已停用', invalid: '凭据无效', unknown: '待检查', pending: '待验证', permission_denied: '模型无权限', busy: '繁忙', needs_login: '需要重新登录', quota_exhausted: '额度已用尽', storage_error: '存储异常', unavailable: '暂不可用' };
 const el = (id) => document.getElementById(id);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const array = (value) => Array.isArray(value) ? value.map(object) : [];
@@ -16,14 +17,18 @@ const dateValue = (value) => {
     return Number.isFinite(d.getTime()) ? d : null;
 };
 const time = (value) => dateValue(value)?.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) || '—';
-const tag = (status) => { const s = str(status, 'unknown'); return `<span class="tag ${['ready', 'healthy', 'active', 'available'].includes(s) ? 'green' : ['expired', 'invalid', 'permission_denied'].includes(s) ? 'red' : 'warn'}">${esc(labels[s] || s)}</span>`; };
+const remaining = (value) => { const until = num(value); if (until === null)
+    return ''; const seconds = Math.round(until - Date.now() / 1000); return seconds > 0 ? `${seconds} 秒后重试` : ''; };
+const cooldown = (value) => { const end = num(value); if (end === null)
+    return ''; const left = Math.ceil(end - Date.now() / 1000); return left > 0 ? `冷却 ${left}s` : ''; };
+const tag = (status) => { const s = str(status, 'unknown'); return `<span class="tag ${['ready', 'healthy', 'active', 'available'].includes(s) ? 'green' : ['expired', 'invalid', 'permission_denied', 'quota_exhausted'].includes(s) ? 'red' : 'warn'}">${esc(labels[s] || s)}</span>`; };
 const total = () => object(state.usage.totals || state.usage.total || state.usage.summary);
 const endpoint = () => str(state.status.endpoint, `${location.origin}/v1`);
 const toast = (text) => { el('toast').textContent = text; el('toast').classList.remove('hidden'); window.setTimeout(() => el('toast').classList.add('hidden'), 3200); };
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, signal) {
     if (state.preview)
         throw new Error('预览模式不执行账号或服务操作');
-    const response = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'error' });
+    const response = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'error', signal });
     const data = object(await response.json().catch(() => ({})));
     if (response.status === 401) {
         state.authenticated = false;
@@ -55,11 +60,15 @@ async function refresh(renderPage = true) {
         return;
     }
     try {
-        const results = await Promise.all([api('/api/status'), api('/api/accounts'), api('/api/usage'), api('/api/settings')]);
+        const results = await Promise.all([api('/api/status'), api('/api/accounts'), api('/api/usage'), api('/api/settings'), api('/api/keys'), api('/api/metrics'), api('/api/audit')]);
         state.status = results[0];
         state.accounts = array(results[1].accounts);
         state.usage = results[2];
         state.settings = results[3];
+        state.clientKeys = array(results[4].keys);
+        state.workbuddy = object(results[0].workbuddy);
+        state.metrics = results[5];
+        state.audit = array(results[6].entries);
         state.connected = true;
         state.authenticated = true;
         state.updated = new Date();
@@ -98,7 +107,7 @@ function usageMetrics() {
 }
 function accountTable(all = false) {
     const rows = all ? state.accounts : state.accounts.slice(0, 4);
-    return `<div class="table-wrap"><table><thead><tr><th>账号</th><th>状态</th><th>并发</th><th>最近检查</th><th>${all ? '管理' : '调度'}</th></tr></thead><tbody>${rows.length ? rows.map((a, i) => `<tr><td><div class="account-cell"><span class="avatar">${String(i + 1).padStart(2, '0')}</span><div><div class="row-label">${esc(a.label || a.name || `账号 ${i + 1}`)}</div><div class="row-detail">${esc(str(a.id).slice(0, 18))}</div></div></td><td>${tag(a.enabled === false ? 'disabled' : a.status)}</td><td>${format(a.inflight ?? a.in_flight ?? 0)}</td><td>${time(a.last_checked ?? a.last_check)}</td><td>${all ? `<button class="small-action" data-action="toggle" data-id="${esc(a.id)}">${a.enabled === false ? '启用' : '暂停'}</button><button class="small-action danger-text" data-action="remove" data-id="${esc(a.id)}">移除</button>` : '<span class="tag">轮巡</span>'}</td></tr>`).join('') : '<tr><td class="empty" colspan="5">还没有账号。添加 CLI 账号后即可开始本地直连。</td></tr>'}</tbody></table></div>`;
+    return `<div class="table-wrap"><table><thead><tr><th>账号</th><th>状态</th><th>并发</th><th>最近检查</th><th>${all ? '管理' : '调度'}</th></tr></thead><tbody>${rows.length ? rows.map((a, i) => `<tr><td><div class="account-cell"><span class="avatar">${String(i + 1).padStart(2, '0')}</span><div><div class="row-label">${esc(a.label || a.name || `账号 ${i + 1}`)}</div><div class="row-detail">${esc(str(a.id).slice(0, 18))}${str(a.last_error) ? ` · ${esc(str(a.last_error))}` : ''}${cooldown(a.cooldown_until) ? ` · ${esc(cooldown(a.cooldown_until))}` : ''}${num(a.weight) !== null && num(a.weight) !== 1 ? ` · 权重 ${format(a.weight)}` : ''}${num(a.last_duration_ms) !== null ? ` · ${format(a.last_duration_ms)} ms` : ''}</div></div></td><td>${tag(a.enabled === false ? 'disabled' : a.status)}</td><td>${format(a.inflight ?? a.in_flight ?? 0)}</td><td>${time(a.last_checked ?? a.last_check)}</td><td>${all ? `<button class="small-action" data-action="weight" data-id="${esc(a.id)}">权重</button><button class="small-action" data-action="probe" data-id="${esc(a.id)}">只读检查</button><button class="small-action" data-action="toggle" data-id="${esc(a.id)}">${a.enabled === false ? '启用' : '暂停'}</button>${a.status === 'quota_exhausted' || a.status === 'blocked' || a.status === 'needs_login' ? `<button class="small-action" data-action="recover" data-id="${esc(a.id)}">恢复</button>` : ''}<button class="small-action danger-text" data-action="remove" data-id="${esc(a.id)}">移除</button>` : '<span class="tag">轮巡</span>'}</td></tr>`).join('') : '<tr><td class="empty" colspan="5">还没有账号。添加 CLI 账号后即可开始本地直连。</td></tr>'}</tbody></table></div>`;
 }
 function dailyWindow(now = new Date()) {
     const source = new Map(array(state.usage.daily).map((row) => [str(row.date), row]));
@@ -142,10 +151,10 @@ function chart() {
 }
 function overview() {
     const healthy = state.accounts.filter((a) => a.enabled !== false && ['healthy', 'ready', 'available', 'active'].includes(str(a.status))).length;
-    return `${heading('让模型，留在你的掌控中。', '用量清晰可见，账号自动轮巡，所有请求只走模型直连。', '<button class="primary" data-action="add-account">添加账号 <span>＋</span></button>')}${usageMetrics()}<div class="dashboard-grid"><article class="card panel">${title('Token 用量趋势', '最近七天 · UTC · 已观察值，未知留空', '<span class="tag">实际用量</span>')}${chart()}</article><article class="card panel">${title('接入与运行状态', `${healthy} 个健康账号 / ${state.accounts.length} 个账号`, '<span class="tag green">DIRECT ONLY</span>')}${[['OpenAI Chat', '/v1/chat/completions', '⌘'], ['OpenAI Responses', '/v1/responses', '↗'], ['Anthropic Messages', '/v1/messages', '◈']].map((p) => `<a href="#connect" class="route"><span class="route-icon">${p[2]}</span><div><div class="route-name">${p[0]}</div><div class="route-url">${p[1]}</div></div><span class="tag">API</span></a>`).join('')}<div class="route"><span class="route-icon">◷</span><div><div class="route-name">低频只读保活</div><div class="route-url">不发送聊天，不创建任务</div></div><span class="tag">${state.status.keepalive === false || state.settings.keepalive_enabled === false ? '未启用' : '按服务配置'}</span></div></article></div><article class="card panel section-wide">${title('账号轮巡池', '新请求选择健康账号 · 失败不跨账号重投', '<a class="text-button" href="#accounts">管理全部 ↗</a>')}${accountTable()}</article>`;
+    return `${heading('让模型，留在你的掌控中。', '用量清晰可见，账号自动轮巡，所有请求只走模型直连。', '<button class="primary" data-action="add-account">添加账号 <span>＋</span></button>')}${usageMetrics()}<div class="dashboard-grid"><article class="card panel">${title('Token 用量趋势', '最近七天 · UTC · 已观察值，未知留空', '<span class="tag">实际用量</span>')}${chart()}</article><article class="card panel">${title('接入与运行状态', `${healthy} 个健康账号 / ${state.accounts.length} 个账号`, '<span class="tag green">DIRECT ONLY</span>')}${[['OpenAI Chat', '/v1/chat/completions', '⌘'], ['OpenAI Responses', '/v1/responses', '↗'], ['Anthropic Messages', '/v1/messages', '◈']].map((p) => `<a href="#connect" class="route"><span class="route-icon">${p[2]}</span><div><div class="route-name">${p[0]}</div><div class="route-url">${p[1]}</div></div><span class="tag">API</span></a>`).join('')}<div class="route"><span class="route-icon">◷</span><div><div class="route-name">低频只读保活</div><div class="route-url">不发送聊天，不创建任务</div></div><span class="tag">${state.status.keepalive === false || state.settings.keepalive_enabled === false ? '未启用' : '按服务配置'}</span></div></article></div><article class="card panel section-wide">${title('账号轮巡池', '新请求选择健康账号 · 仅推理前拒绝自动换号', '<a class="text-button" href="#accounts">管理全部 ↗</a>')}${accountTable()}</article>`;
 }
 function accounts() {
-    return `${heading('账号轮巡', '保存多个账号，按健康状态分配新请求。', '<button class="primary" data-action="add-account">添加账号 <span>＋</span></button>')}<div class="notice">轮巡仅选择可用账号。401 标记需登录，429 进入冷却，模型权限拒绝只影响该账号对应模型；同一失败请求不会自动转投其他账号。</div><article class="card panel">${title('本地账号池', '凭据不会返回到列表或用量记录', `<span class="tag">${state.accounts.length} 个账号</span>`)}${accountTable(true)}</article><div class="grid-2 section-wide"><article class="card panel">${title('保活策略', '只读检查账号健康状态')}<p class="muted-text">保活只访问模型目录，不调用聊天接口。过期凭据会提示重新登录；保活不等于刷新已过期的授权。</p><p class="form-hint">后台任务需服务进程运行。系统服务部署可在用户登录后启动。</p></article><article class="card panel">${title('添加方式', '网页登录与 CLI 凭据')}<p class="muted-text">当前使用 CLI 凭据导入。若后端支持官网 PKCE 授权，可在下方启动授权流程。</p><button class="secondary" data-action="oauth-start">打开官网授权 <span>↗</span></button><div id="oauth-flow" class="test-result"></div></article></div>`;
+    return `${heading('账号轮巡', '保存多个账号，按健康状态分配新请求。', '<button class="primary" data-action="add-account">添加账号 <span>＋</span></button>')}<div class="notice">轮巡仅选择可用账号。额度耗尽和 401 会在上游推理前自动换到下一个账号，最多 3 个；已产生输出、超时或取消的请求不会跨账号重投。模型权限拒绝只影响该账号对应模型。</div><article class="card panel">${title('本地账号池', '凭据不会返回到列表或用量记录', `<span class="tag">${state.accounts.length} 个账号</span>`)}${accountTable(true)}</article><div class="grid-2 section-wide"><article class="card panel">${title('保活策略', '只读检查账号健康状态')}<p class="muted-text">保活只访问模型目录，不调用聊天接口。过期凭据会提示重新登录；保活不等于刷新已过期的授权。</p><p class="form-hint">后台任务需服务进程运行。系统服务部署可在用户登录后启动。</p></article><article class="card panel">${title('添加方式', '网页登录与 CLI 凭据')}<p class="muted-text">当前使用 CLI 凭据导入。若后端支持官网 PKCE 授权，可在下方启动授权流程。</p><button class="secondary" data-action="oauth-start">打开官网授权 <span>↗</span></button><div id="oauth-flow" class="test-result"></div></article></div>`;
 }
 function usageTable(source, key) {
     const items = Array.isArray(source) ? array(source) : Object.entries(object(source)).map(([k, v]) => ({ [key]: k, ...object(v) }));
@@ -162,8 +171,23 @@ function sample(protocol) {
     const body = protocol === 'responses' ? { model: str(state.settings.default_model, 'swe-2-flash-medium'), input: '你好', stream: false } : { model: str(state.settings.default_model, 'swe-2-flash-medium'), ...(protocol === 'anthropic' ? { max_tokens: 1024 } : {}), messages: [{ role: 'user', content: '你好' }], stream: false };
     return `curl ${base}${route} \\\n  -H "${protocol === 'anthropic' ? 'x-api-key: $DEVIN_LOCAL_KEY' : 'Authorization: Bearer $DEVIN_LOCAL_KEY'}" \\\n  ${protocol === 'anthropic' ? '-H "anthropic-version: 2023-06-01" \\\n  ' : ''}-H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body)}'`;
 }
+function workbuddyCard() {
+    const configured = state.workbuddy.configured === true;
+    return `<article class="card panel section-wide">${title('WorkBuddy 反代', '使用你自己的 WorkBuddy / CodeBuddy 凭据，不经过网页登录', `<span class="tag ${configured ? 'green' : 'warn'}">${configured ? '已配置' : '未配置'}</span>`)}<p class="muted-text">Base URL：<code>${esc(location.origin)}/workbuddy/v1</code>。模型：${esc((Array.isArray(state.workbuddy.models) ? state.workbuddy.models.map(String) : []).join('、') || 'default')}。</p><div class="field-row"><div><label for="wb-token">上游 Token</label><input id="wb-token" type="password" autocomplete="off" placeholder="WorkBuddy / CodeBuddy access token"></div><div><label for="wb-refresh">Refresh Token（可选）</label><input id="wb-refresh" type="password" autocomplete="off" placeholder="用于 401 自动刷新"></div></div><div class="field-row"><div><label for="wb-uid">UID（可选）</label><input id="wb-uid" autocomplete="off"></div><div><label for="wb-domain">Domain（可选）</label><input id="wb-domain" autocomplete="off" placeholder="www.codebuddy.cn"></div></div><div class="field-row"><div><label for="wb-models">模型列表（逗号分隔）</label><input id="wb-models" autocomplete="off" placeholder="default"></div></div><div class="button-row" style="margin-top:12px"><button class="secondary" type="button" data-action="workbuddy-config">保存到当前进程</button><button class="secondary" type="button" data-action="workbuddy-clear">清除</button></div><p class="form-hint">保存只写入当前进程内存，不落盘；重启后需重新设置或使用 <code>WORKBUDDY_TOKEN</code>。凭据不会显示在页面、用量记录或日志。此适配仍要求有效上游 token，不提供鉴权绕过。</p></article>`;
+}
+function clientKeysCard() {
+    const rows = state.clientKeys;
+    return `<article class="card panel section-wide">${title('客户端 Key', '管理 Key 与调用 Key 分离，按 Key 限速和限定模型', `<span class="tag">${rows.length} 个</span>`)}<div class="table-wrap"><table><thead><tr><th>名称</th><th>ID</th><th>RPM</th><th>模型</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.length ? rows.map((k) => `<tr><td>${esc(k.label)}</td><td class="model-code">${esc(k.id)}</td><td>${format(k.rpm)}</td><td>${esc((Array.isArray(k.models) ? k.models.map(String) : []).join('、') || '全部')}</td><td>${tag(k.enabled === false ? 'disabled' : 'ready')}</td><td><button class="small-action danger-text" data-action="revoke-key" data-id="${esc(k.id)}">撤销</button></td></tr>`).join('') : '<tr><td class="empty" colspan="6">还没有客户端 Key</td></tr>'}</tbody></table></div><div class="field-row" style="margin-top:14px"><div><label for="key-label">名称</label><input id="key-label" placeholder="例如：笔记本客户端" maxlength="80"></div><div><label for="key-rpm">每分钟请求上限</label><input id="key-rpm" type="number" min="1" max="6000" value="60"></div><div><label for="key-models">允许模型（逗号分隔，空=全部）</label><input id="key-models" placeholder="swe-2-flash-medium"></div></div><div class="button-row" style="margin-top:12px"><button class="secondary" type="button" data-action="create-key">创建客户端 Key</button></div><p class="form-hint">密钥只在创建时显示一次；服务端只保存哈希。客户端 Key 只能调用推理接口，不能读取账号、设置或用量。</p></article>`;
+}
 function connect() {
-    return `${heading('一个本地入口，多种协议。', '兼容文本和函数工具调用；暂不支持的字段会明确报错。')}<div class="protocol-tabs">${['chat', 'responses', 'anthropic'].map((p) => `<button data-protocol="${p}" class="${state.protocol === p ? 'active' : ''}">${p === 'chat' ? 'Chat Completions' : p === 'responses' ? 'Responses' : 'Anthropic'}</button>`).join('')}</div><div class="grid-2"><article class="card panel">${title('客户端接入', '密钥从本地文件读取，不写入示例代码')}<label>Base URL</label>${codebox(endpoint())}<label>请求示例</label>${codebox(sample(state.protocol))}<p class="form-hint">原生 Connect 是服务端上游协议。客户端使用上述兼容接口；不提供未鉴权的原始凭据透传。</p></article><article class="card panel">${title('发送一条测试', '仅点击后产生一次真实模型请求')}<form id="test-form"><div class="field-row"><div><label for="test-model">模型</label><select id="test-model">${state.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select></div><div><label>协议</label><input disabled value="${state.protocol === 'chat' ? 'OpenAI Chat' : state.protocol === 'responses' ? 'OpenAI Responses' : 'Anthropic Messages'}"></div></div><label for="test-prompt">消息</label><textarea id="test-prompt" rows="3" required>请只回复 OK</textarea><button class="primary full" type="submit">发送测试 <span>↗</span></button></form><div id="test-result" class="test-result"></div></article></div><article class="card panel section-wide">${title('直连配置', '更改默认模型、超时与只读保活')}<form id="settings-form"><div class="field-row"><div><label for="setting-model">默认模型 UID</label><input id="setting-model" value="${esc(state.settings.default_model || 'swe-2-flash-medium')}" required></div><div><label for="setting-timeout">超时（秒）</label><input id="setting-timeout" type="number" min="5" max="600" value="${esc(state.settings.timeout || 120)}" required></div></div><div class="field-row"><div><label for="setting-keepalive">只读健康检查</label><select id="setting-keepalive"><option value="false" ${state.settings.keepalive !== true ? 'selected' : ''}>关闭</option><option value="true" ${state.settings.keepalive === true ? 'selected' : ''}>启用</option></select></div><div><label for="setting-interval">检查间隔（秒，至少 300）</label><input id="setting-interval" type="number" min="300" max="86400" value="${esc(state.settings.keepalive_interval || 300)}"></div></div><div class="button-row" style="margin-top:18px"><button class="secondary" type="submit">保存配置</button></div></form></article>`;
+    return `${heading('一个本地入口，多种协议。', '兼容文本和函数工具调用；暂不支持的字段会明确报错。')}<div class="protocol-tabs">${['chat', 'responses', 'anthropic'].map((p) => `<button data-protocol="${p}" class="${state.protocol === p ? 'active' : ''}">${p === 'chat' ? 'Chat Completions' : p === 'responses' ? 'Responses' : 'Anthropic'}</button>`).join('')}</div><div class="grid-2"><article class="card panel">${title('客户端接入', '密钥从本地文件读取，不写入示例代码')}<label>Base URL</label>${codebox(endpoint())}<label>请求示例</label>${codebox(sample(state.protocol))}<p class="form-hint">原生 Connect 是服务端上游协议。客户端使用上述兼容接口；不提供未鉴权的原始凭据透传。</p></article><article class="card panel">${title('发送一条测试', '仅点击后产生一次真实模型请求')}<form id="test-form"><div class="field-row"><div><label for="test-model">模型</label><select id="test-model">${state.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select></div><div><label>协议</label><input disabled value="${state.protocol === 'chat' ? 'OpenAI Chat' : state.protocol === 'responses' ? 'OpenAI Responses' : 'Anthropic Messages'}"></div></div><label for="test-prompt">消息</label><textarea id="test-prompt" rows="3" required>请只回复 OK</textarea><button class="primary full" type="submit">发送测试 <span>↗</span></button><button class="secondary full hidden" type="button" id="test-cancel" data-action="cancel-test">取消测试</button></form><div id="test-result" class="test-result"></div></article></div><article class="card panel section-wide">${title('直连配置', '更改默认模型、超时与只读保活')}<form id="settings-form"><div class="field-row"><div><label for="setting-model">默认模型 UID</label><input id="setting-model" value="${esc(state.settings.default_model || 'swe-2-flash-medium')}" required></div><div><label for="setting-timeout">总超时（秒）</label><input id="setting-timeout" type="number" min="5" max="300" value="${esc(state.settings.timeout || 120)}" required></div><div><label for="setting-idle">空闲超时（秒）</label><input id="setting-idle" type="number" min="5" max="120" value="${esc(state.settings.idle_timeout || 20)}" required></div></div><div class="field-row"><div><label for="setting-keepalive">只读健康检查</label><select id="setting-keepalive"><option value="false" ${state.settings.keepalive !== true ? 'selected' : ''}>关闭</option><option value="true" ${state.settings.keepalive === true ? 'selected' : ''}>启用</option></select></div><div><label for="setting-interval">检查间隔（秒，至少 300）</label><input id="setting-interval" type="number" min="300" max="86400" value="${esc(state.settings.keepalive_interval || 300)}"></div></div><div class="field-row"><div><label for="setting-anon">本机免登录推理</label><select id="setting-anon"><option value="false" ${state.settings.allow_anonymous_local !== true ? 'selected' : ''}>关闭</option><option value="true" ${state.settings.allow_anonymous_local === true ? 'selected' : ''}>仅回环地址允许</option></select></div><div><label for="setting-stateless">请求自带上游凭据</label><select id="setting-stateless"><option value="false" ${state.settings.allow_stateless_token !== true ? 'selected' : ''}>关闭</option><option value="true" ${state.settings.allow_stateless_token === true ? 'selected' : ''}>仅回环地址允许</option></select></div></div><div class="field-row"><div><label for="setting-streaming">流式输出</label><select id="setting-streaming"><option value="aggregate_sse" ${state.settings.streaming !== 'incremental' ? 'selected' : ''}>聚合（完整校验后发送）</option><option value="incremental" ${state.settings.streaming === 'incremental' ? 'selected' : ''}>逐块（仅 Chat，先发送文本）</option></select></div></div><p class="form-hint">免登录只放开三个推理接口，管理接口仍需本地 Key。自带凭据通过 X-Devin-Upstream-Token 传入，使用后不写盘、不进日志。不要在开启局域网访问时启用。逐块模式会先发送已生成文本，尾部错误仍以 error 事件结束。</p><div class="button-row" style="margin-top:18px"><button class="secondary" type="submit">保存配置</button></div></form></article>${workbuddyCard()}${clientKeysCard()}`;
+}
+function opsCard() {
+    const requests = object(state.metrics.requests);
+    const accounts = object(state.metrics.accounts);
+    const statuses = object(accounts.by_status);
+    const rows = state.audit.slice(0, 10);
+    return `<article class="card panel section-wide">${title('运行指标与管理审计', '只保留计数和操作元数据，不记录提示词、回复或凭据', '<span class="tag">LOCAL OPS</span>')}<div class="metric-grid">${metric('运行时长', num(state.metrics.uptime_seconds) !== null ? `${format(state.metrics.uptime_seconds)} 秒` : '—', '服务进程启动至今', '◷')}${metric('累计请求', format(requests.requests), `成功 ${format(requests.succeeded)} · 失败 ${format(requests.failed)}`, '↗')}${metric('账号状态', format(accounts.total), Object.keys(statuses).map((key) => `${labels[key] || key} ${format(statuses[key])}`).join(' · ') || '—', '◫')}${metric('客户端 Key', format(state.metrics.client_keys), state.metrics.workbuddy_configured === true ? 'WorkBuddy 已配置' : 'WorkBuddy 未配置', '⌘')}</div><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作</th><th>对象</th><th>结果</th></tr></thead><tbody>${rows.length ? rows.map((row) => `<tr><td>${time(row.at)}</td><td class="model-code">${esc(row.action)}</td><td class="model-code">${esc(row.target || '—')}</td><td>${tag(row.outcome === 'ok' ? 'healthy' : 'invalid')}</td></tr>`).join('') : '<tr><td class="empty" colspan="4">暂无管理操作</td></tr>'}</tbody></table></div></article>`;
 }
 function deploy() {
     const entries = [
@@ -172,10 +196,10 @@ function deploy() {
         ['◷', '系统服务', '使用 deploy/ 下的 systemd 或 launchd 配置，设置为登录后启动。', 'Linux: deploy/systemd/\nmacOS: deploy/launchd/\n具体安装命令见 README-backend.md'],
         ['⊞', 'Windows PowerShell', '通过启动脚本建立虚拟环境并运行服务。凭据保存在本地数据目录。', '.\\start.ps1']
     ];
-    return `${heading('按你的方式，在本地运行。', '同一套服务核心，统一的协议、账号池与用量记录。')}<div class="grid-2">${entries.map((e) => `<article class="card panel deployment-card"><div class="deployment-icon">${e[0]}</div><h2>${e[1]}</h2><p>${e[2]}</p><span class="tag">LOCAL FIRST</span>${codebox(e[3])}</article>`).join('')}</div><div class="notice section-wide">部署文件随完整项目提供。网页本身不是模型服务：需要运行 Python 后端。后台保活依赖进程持续运行。</div>`;
+    return `${heading('按你的方式，在本地运行。', '同一套服务核心，统一的协议、账号池与用量记录。')}<div class="grid-2">${entries.map((e) => `<article class="card panel deployment-card"><div class="deployment-icon">${e[0]}</div><h2>${e[1]}</h2><p>${e[2]}</p><span class="tag">LOCAL FIRST</span>${codebox(e[3])}</article>`).join('')}</div><div class="notice section-wide">部署文件随完整项目提供。网页本身不是模型服务：需要运行 Python 后端。后台保活依赖进程持续运行。</div>${opsCard()}`;
 }
 const transfer = { generation: 0, controller: null, ticket: null, applying: false, timer: null };
-const configFields = [['default_model', '默认模型'], ['timeout', '超时（秒）'], ['keepalive', '只读健康检查'], ['keepalive_interval', '检查间隔（秒）']];
+const configFields = [['default_model', '默认模型'], ['timeout', '总超时（秒）'], ['idle_timeout', '空闲超时（秒）'], ['keepalive', '只读健康检查'], ['keepalive_interval', '检查间隔（秒）']];
 function configTransferCard() {
     return `<article class="card panel section-wide">${title('无凭据配置迁移', '仅迁移默认模型、超时与保活设置', '<span class="tag">LOCAL CONFIG</span>')}<p class="muted-text">下载配置到本地，或先预览文件中的变化，再确认应用。账号、凭据、账号标识与日志不会导出；目标设备需要单独登录账号。</p><div class="button-row"><button type="button" class="secondary" data-action="config-export">导出配置 ↓</button><button type="button" class="primary" data-action="config-import">导入并预览 ↑</button></div><p class="form-hint">JSON 文件，最大 16 KiB。导入后不会立即触发健康检查。</p></article><dialog id="config-dialog" class="modal glass" aria-labelledby="config-title"><button type="button" id="config-close" class="close-button" data-action="config-cancel" aria-label="关闭配置预览">×</button><p class="eyebrow">CONFIGURATION TRANSFER</p><h2 id="config-title">预览后，再应用</h2><p class="muted-text">先选择配置文件，核对四项设置与变化。选择文件不会保存配置。</p><label for="config-file">配置 JSON 文件</label><input type="file" id="config-file" accept=".json,application/json"><p id="config-message" class="form-hint" aria-live="polite">请选择文件以生成预览。</p><div id="config-diff" class="table-wrap"></div><p id="config-keepalive" class="notice hidden"></p><p id="config-error" class="form-error" role="alert"></p><div class="button-row"><button type="button" id="config-cancel" class="secondary" data-action="config-cancel">取消</button><button type="button" id="config-apply" class="primary" data-action="config-apply" disabled>确认应用</button></div></dialog>`;
 }
@@ -411,6 +435,10 @@ function route() {
 async function action(button) {
     const name = button.dataset.action || '';
     const id = button.dataset.id || '';
+    if (name === 'cancel-test') {
+        activeTest?.abort();
+        return;
+    }
     if (name.startsWith('config-')) {
         await configAction(name);
         return;
@@ -440,6 +468,66 @@ async function action(button) {
         if (name === 'toggle') {
             const account = state.accounts.find((a) => a.id === id) || {};
             await api(`/api/accounts/${encodeURIComponent(id)}/toggle`, 'POST', { enabled: account.enabled === false });
+            await refresh();
+        }
+        if (name === 'recover') {
+            await api(`/api/accounts/${encodeURIComponent(id)}/recover`, 'POST', {});
+            toast('已恢复该账号，将重新参与轮巡');
+            await refresh();
+        }
+        if (name === 'probe') {
+            toast('正在只读检查该账号…');
+            await api(`/api/accounts/${encodeURIComponent(id)}/probe`, 'POST', {});
+            toast('只读检查完成');
+            await refresh();
+        }
+        if (name === 'workbuddy-config') {
+            const token = el('wb-token').value.trim();
+            if (!token)
+                throw new Error('请输入 WorkBuddy 上游 Token');
+            await api('/api/workbuddy/config', 'POST', {
+                token,
+                refresh_token: el('wb-refresh').value.trim(),
+                uid: el('wb-uid').value.trim(),
+                domain: el('wb-domain').value.trim(),
+                models: el('wb-models').value.split(',').map((m) => m.trim()).filter(Boolean),
+            });
+            el('wb-token').value = '';
+            el('wb-refresh').value = '';
+            toast('WorkBuddy 凭据已保存到当前进程');
+            await refresh();
+        }
+        if (name === 'workbuddy-clear') {
+            await api('/api/workbuddy/clear', 'POST', {});
+            toast('WorkBuddy 凭据已清除');
+            await refresh();
+        }
+        if (name === 'create-key') {
+            const label = el('key-label').value.trim();
+            const rpm = Number(el('key-rpm').value);
+            const models = el('key-models').value.split(',').map((m) => m.trim()).filter(Boolean);
+            const data = await api('/api/keys', 'POST', { label, rpm, models });
+            el('key-secret').textContent = str(data.key);
+            el('key-dialog').showModal();
+            await refresh();
+        }
+        if (name === 'revoke-key') {
+            if (!window.confirm('撤销后该客户端 Key 立即失效，无法恢复。继续？'))
+                return;
+            await api(`/api/keys/${encodeURIComponent(id)}`, 'DELETE');
+            toast('客户端 Key 已撤销');
+            await refresh();
+        }
+        if (name === 'weight') {
+            const account = state.accounts.find((a) => a.id === id) || {};
+            const input = window.prompt('调度权重 1-100（越高越常被选中）', String(num(account.weight) ?? 1));
+            if (input === null)
+                return;
+            const weight = Number(input);
+            if (!Number.isInteger(weight) || weight < 1 || weight > 100)
+                throw new Error('权重必须是 1-100 的整数');
+            await api(`/api/accounts/${encodeURIComponent(id)}/weight`, 'POST', { weight });
+            toast('调度权重已保存');
             await refresh();
         }
         if (name === 'oauth-start') {
@@ -517,10 +605,29 @@ document.addEventListener('submit', (event) => {
                 toast('本地账号已移除');
             }
             else if (form.id === 'test-form') {
+                activeTest?.abort();
+                const controller = new AbortController();
+                activeTest = controller;
+                el('test-cancel').classList.remove('hidden');
                 el('test-result').textContent = '正在等待模型回复…';
-                const result = await api('/api/test', 'POST', { protocol: state.protocol === 'anthropic' ? 'messages' : state.protocol, model: el('test-model').value, prompt: el('test-prompt').value });
-                el('test-result').textContent = str(result.text || result.output_text || result.reply, JSON.stringify(result, null, 2));
-                await refresh(false);
+                try {
+                    const result = await api('/api/test', 'POST', { protocol: state.protocol === 'anthropic' ? 'messages' : state.protocol, model: el('test-model').value, prompt: el('test-prompt').value }, controller.signal);
+                    el('test-result').textContent = str(result.text || result.output_text || result.reply, JSON.stringify(result, null, 2));
+                    await refresh(false);
+                }
+                catch (error) {
+                    if (controller.signal.aborted) {
+                        el('test-result').textContent = '已取消测试请求';
+                        toast('已取消');
+                    }
+                    else
+                        throw error;
+                }
+                finally {
+                    if (activeTest === controller)
+                        activeTest = null;
+                    el('test-cancel').classList.add('hidden');
+                }
             }
             else if (form.id === 'oauth-form' && activeLoginID) {
                 const input = el('oauth-code');
@@ -534,7 +641,7 @@ document.addEventListener('submit', (event) => {
                 toast('账号授权已保存');
             }
             else if (form.id === 'settings-form') {
-                const data = { default_model: el('setting-model').value.trim(), timeout: Number(el('setting-timeout').value), keepalive: el('setting-keepalive').value === 'true', keepalive_interval: Number(el('setting-interval').value) };
+                const data = { default_model: el('setting-model').value.trim(), timeout: Number(el('setting-timeout').value), idle_timeout: Number(el('setting-idle').value), keepalive: el('setting-keepalive').value === 'true', keepalive_interval: Number(el('setting-interval').value), allow_anonymous_local: el('setting-anon').value === 'true', allow_stateless_token: el('setting-stateless').value === 'true', streaming: el('setting-streaming').value };
                 await api('/api/settings', 'PATCH', data);
                 toast('配置已保存');
                 await refresh();

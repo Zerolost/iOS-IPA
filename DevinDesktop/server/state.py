@@ -108,13 +108,18 @@ class Account:
   needs_login: bool = False
   blocked: bool = False
   blocked_models: set[str] = field(default_factory=set)
+  quota_exhausted: bool = False
+  last_duration_ms: float | None = None
+  weight: int = 1
+  current_weight: float = field(default=0.0, repr=False, compare=False)
 
   def public(self, persistent: bool) -> dict[str, Any]:
     return {"id": self.id, "label": self.label, "enabled": self.enabled,
-      "status": "disabled" if not self.enabled else "needs_login" if self.needs_login else "blocked" if self.blocked else "cooldown" if self.cooldown_until and self.cooldown_until > time.time() else "ready",
+      "status": "disabled" if not self.enabled else "needs_login" if self.needs_login else "quota_exhausted" if self.quota_exhausted else "blocked" if self.blocked else "cooldown" if self.cooldown_until and self.cooldown_until > time.time() else "ready",
       "inflight": self.inflight, "last_checked": self.last_checked, "cooldown_until": self.cooldown_until,
       "last_error": self.last_error, "persistent": persistent, "keepalive_blocked": self.keepalive_blocked,
-      "blocked_models": sorted(self.blocked_models), "max_inflight": 1}
+      "blocked_models": sorted(self.blocked_models), "max_inflight": 1, "quota_exhausted": self.quota_exhausted,
+      "weight": self.weight, "last_duration_ms": self.last_duration_ms}
 
 
 @dataclass
@@ -144,7 +149,8 @@ class AccountPool:
           last_checked=row.get("last_checked"), cooldown_until=row.get("cooldown_until"),
           last_error=row.get("last_error"), keepalive_blocked=bool(row.get("keepalive_blocked", False)),
           needs_login=bool(row.get("needs_login", False)), blocked=bool(row.get("blocked", False)),
-          blocked_models=set(row.get("blocked_models", []))))
+          blocked_models=set(row.get("blocked_models", [])), quota_exhausted=bool(row.get("quota_exhausted", False)),
+          weight=max(1, min(100, int(row.get("weight", 1))))))
       except (KeyError, TypeError, APIError):
         raise RuntimeError("Invalid encrypted account record") from None
 
@@ -152,7 +158,8 @@ class AccountPool:
     self.vault.save([{"id": a.id, "label": a.label, "token": a.token, "enabled": a.enabled,
       "last_checked": a.last_checked, "cooldown_until": a.cooldown_until, "last_error": a.last_error,
       "keepalive_blocked": a.keepalive_blocked, "needs_login": a.needs_login, "blocked": a.blocked,
-      "blocked_models": sorted(a.blocked_models)} for a in self.accounts])
+      "blocked_models": sorted(a.blocked_models), "quota_exhausted": a.quota_exhausted,
+      "weight": a.weight} for a in self.accounts])
 
   def public(self) -> list[dict[str, Any]]:
     with self.lock:
@@ -200,7 +207,48 @@ class AccountPool:
 
   @staticmethod
   def eligible(account: Account) -> bool:
-    return account.enabled and not account.needs_login and not account.blocked and not account.inflight and (account.cooldown_until is None or account.cooldown_until <= time.time())
+    return account.enabled and not account.needs_login and not account.blocked and not account.quota_exhausted and not account.inflight and (account.cooldown_until is None or account.cooldown_until <= time.time())
+
+  def recover_manual(self, account_id: str) -> dict[str, Any]:
+    with self.lock:
+      account = next((a for a in self.accounts if a.id == account_id), None)
+      if account is None:
+        raise APIError("Account not found", 404)
+      account.needs_login = False
+      account.blocked = False
+      account.blocked_models.clear()
+      account.quota_exhausted = False
+      account.cooldown_until = None
+      account.keepalive_blocked = False
+      account.last_error = None
+      try:
+        self.save()
+      except OSError:
+        account.last_error = "account_persistence_error"
+        account.keepalive_blocked = True
+      return account.public(self.vault.mode != "memory")
+
+  def lease_one(self, account_id: str) -> Lease:
+    with self.lock:
+      account = next((a for a in self.accounts if a.id == account_id), None)
+      if account is None:
+        raise APIError("Account not found", 404)
+      if account.inflight:
+        raise APIError("Account has an in-flight request", 409, "account_busy")
+      account.inflight = 1
+      return Lease(account)
+
+  def acquire_specific(self, account_id: str) -> Lease:
+    with self.lock:
+      account = next((a for a in self.accounts if a.id == account_id), None)
+      if account is None:
+        raise APIError("Account not found", 404)
+      if not account.enabled:
+        raise APIError("Account is disabled", 409, "account_disabled")
+      if account.inflight:
+        raise APIError("Account has an in-flight request", 409, "account_busy")
+      account.inflight = 1
+      return Lease(account)
 
   def acquire_probe(self, cursor: int) -> tuple[Lease | None, int]:
     with self.lock:
@@ -213,44 +261,74 @@ class AccountPool:
           return Lease(account), (index + 1) % count
       return None, cursor
 
+  def set_weight(self, account_id: str, weight: int) -> dict[str, Any]:
+    if type(weight) is not int or not 1 <= weight <= 100:
+      raise APIError("weight must be an integer in 1..100")
+    with self.lock:
+      account = next((a for a in self.accounts if a.id == account_id), None)
+      if account is None:
+        raise APIError("Account not found", 404)
+      previous = account.weight
+      account.weight = weight
+      try:
+        self.save()
+      except OSError:
+        account.weight = previous
+        raise
+      return account.public(self.vault.mode != "memory")
+
   def acquire(self, model: str = "swe-2-flash-medium") -> Lease:
     with self.lock:
-      count = len(self.accounts)
-      for step in range(count):
-        index = (self.cursor + step) % count
-        account = self.accounts[index]
-        if self.eligible(account) and model not in account.blocked_models:
-          self.cursor = (index + 1) % count
-          account.inflight = 1
-          return Lease(account, model)
-      raise APIError("No enabled healthy account available for this model", 503, "no_healthy_account", "service_unavailable")
+      candidates: list[Account] = [account for account in self.accounts
+        if self.eligible(account) and model not in account.blocked_models]
+      if not candidates:
+        raise APIError("No enabled healthy account available for this model", 503, "no_healthy_account", "service_unavailable")
+      total: int = sum(account.weight for account in candidates)
+      for account in candidates:
+        account.current_weight += account.weight
+      chosen: Account = max(candidates, key=lambda account: account.current_weight)
+      chosen.current_weight -= total
+      chosen.inflight = 1
+      return Lease(chosen, model)
 
-  def release(self, lease: Lease, error: APIError | None) -> None:
+  def release(self, lease: Lease, error: APIError | None, duration: float | None = None) -> None:
     with self.lock:
       if lease.released:
         return
       lease.released = True
       account = lease.account
       account.inflight = 0
-      if error and error.status == 499:
+      if duration is not None:
+        account.last_duration_ms = round(duration * 1000, 1)
+      if error and error.code in {"canceled", "upstream_timeout", "upstream_idle_timeout", "upstream_stalled", "upstream_connection_error", "probe_failed"}:
+        account.last_checked = time.time()
+        account.last_error = error.code
         return
       account.last_checked = time.time()
       account.last_error = error.code if error else None
       if error:
-        if error.status == 401:
+        if error.code == "quota_exhausted":
+          account.quota_exhausted = True
+          account.keepalive_blocked = True
+        elif error.status == 401:
           account.needs_login = True
           account.keepalive_blocked = True
-        elif error.status == 403:
-          if lease.model:
+        elif error.code == "permission_denied" and error.status == 403:
+          if not lease.model:
+            account.blocked = True
+          elif error.code == "quota_exhausted":
+            account.quota_exhausted = True
+          elif error.code in {"permission_denied", "model_not_allowed"}:
             account.blocked_models.add(lease.model)
           else:
-            account.blocked = True
+            account.cooldown_until = time.time() + 15
           account.keepalive_blocked = True
         elif error.status == 429:
           account.cooldown_until = time.time() + (error.retry_after if error.retry_after is not None else 60)
           account.keepalive_blocked = True
         else:
-          account.cooldown_until = time.time() + 15
+          account.cooldown_until = time.time() + min(15, max(0, error.retry_after or 0))
+          account.keepalive_blocked = True
       else:
         account.keepalive_blocked = False
         account.cooldown_until = None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import codecs
 import ipaddress
 import json
 import platform
@@ -19,11 +20,19 @@ from .protocols import json_object
 from .types import APIError, Request, Result, ToolCall
 
 LIMIT = 16 * 1024 * 1024
+TRAILER_LIMIT = 4096
+MAX_FRAMES = 200000
+EMPTY_FRAME_LIMIT = 2000
 RPC = "/exa.api_server_pb.ApiServerService/GetChatMessage"
 
 
-def upstream(message: str, code: str = "upstream_protocol_error", status: int = 502) -> APIError:
-  return APIError(message, status, code, "upstream_error")
+QUOTA_PATTERN = re.compile(r"quota|exhaust|credit|acu|balance|billing|payment|subscribe", re.IGNORECASE)
+
+
+def upstream(message: str, code: str = "upstream_protocol_error", status: int = 502, retry_after: float | None = None) -> APIError:
+  error = APIError(message, status, code, "upstream_error")
+  error.retry_after = retry_after
+  return error
 
 
 def session_token(value: Any) -> str:
@@ -168,17 +177,25 @@ def connection(url: str, timeout: float) -> http.client.HTTPConnection:
   return http.client.HTTPConnection(host, port, timeout=timeout)
 
 
-def status_error(status: int, retry_after: str | None = None) -> APIError:
+def status_error(status: int, retry_after: str | None = None, message: str = "") -> APIError:
+  if status == 402 or QUOTA_PATTERN.search(message):
+    error = upstream("Upstream account quota exhausted", "quota_exhausted", 429)
+    if retry_after:
+      error.retry_after = max(0.0, parse_retry_after(retry_after))
+    return error
   code, mapped = {401: ("unauthenticated", 401), 403: ("permission_denied", 403), 429: ("resource_exhausted", 429)}.get(status, ("upstream_http_error", 502))
   error = upstream(f"Upstream request failed (HTTP {status})", code, mapped)
   if status == 429 and retry_after:
-    from email.utils import parsedate_to_datetime
-    try:
-      delay = float(int(retry_after)) if retry_after.isdecimal() else parsedate_to_datetime(retry_after).timestamp() - time.time()
-      error.retry_after = max(0.0, delay)
-    except (ValueError, TypeError, OverflowError):
-      pass
+    error.retry_after = max(0.0, parse_retry_after(retry_after))
   return error
+
+
+def parse_retry_after(value: str) -> float:
+  from email.utils import parsedate_to_datetime
+  try:
+    return float(int(value)) if value.isdecimal() else parsedate_to_datetime(value).timestamp() - time.time()
+  except (ValueError, TypeError, OverflowError):
+    return 0.0
 
 
 class Decoder:
@@ -186,6 +203,7 @@ class Decoder:
     self.req = req
     self.result = Result()
     self.text = bytearray()
+    self.text_decoder = codecs.getincrementaldecoder("utf-8")("strict")
     self.stop = 0
     self.calls: list[dict[str, Any]] = []
     self.active = -1
@@ -248,6 +266,13 @@ class Decoder:
         raise upstream("Invalid response field wire type")
       if field == 3 and isinstance(value, bytes):
         self.text.extend(value)
+        if self.req.on_text is not None:
+          try:
+            chunk = self.text_decoder.decode(value)
+          except UnicodeError:
+            raise upstream("Invalid text encoding") from None
+          if chunk:
+            self.req.on_text(chunk)
       elif field == 5 and isinstance(value, int) and value:
         self.stop = value
       elif field == 6 and isinstance(value, bytes):
@@ -301,6 +326,8 @@ class Decoder:
 
 
 def check_request(req: Request, deadline: float | None = None) -> None:
+  if getattr(req, "idle_expired", False):
+    raise upstream("Upstream stopped sending data", "upstream_idle_timeout", 504)
   if req.cancel_event is not None and req.cancel_event.is_set():
     raise APIError("Client disconnected", 499, "canceled", "request_canceled")
   limit = req.deadline if deadline is None else deadline
@@ -318,6 +345,8 @@ def receive(reader: BinaryIO, req: Request, deadline: float | None = None) -> Re
     while len(chunks) < size:
       check_request(req, deadline)
       part = read(min(size - len(chunks), 65536))
+      if part and size > 5:
+        req.last_activity = time.monotonic()
       check_request(req, deadline)
       if not part:
         raise upstream("Truncated Connect stream or missing end-of-stream")
@@ -326,11 +355,22 @@ def receive(reader: BinaryIO, req: Request, deadline: float | None = None) -> Re
       if received > LIMIT * 2:
         raise upstream("Upstream stream exceeds size limit")
     return bytes(chunks)
+  frames = 0
+  empty_frames = 0
   while True:
     header = exact(5)
     flags, size = header[0], struct.unpack(">I", header[1:])[0]
-    if flags not in (0, 2) or size > LIMIT:
+    if flags not in (0, 2) or size > LIMIT or (flags == 2 and size > TRAILER_LIMIT):
       raise upstream("Unsupported Connect compression/flags or oversized frame")
+    frames += 1
+    if frames > MAX_FRAMES:
+      raise upstream("Upstream sent too many frames", "upstream_stalled", 504)
+    if size == 0:
+      empty_frames += 1
+      if empty_frames >= EMPTY_FRAME_LIMIT:
+        raise upstream("Upstream stalled with empty frames", "upstream_stalled", 504)
+    else:
+      empty_frames = 0
     data = exact(size)
     if flags == 2:
       try:
@@ -342,12 +382,17 @@ def receive(reader: BinaryIO, req: Request, deadline: float | None = None) -> Re
       if "error" in trailer:
         error = trailer["error"]
         code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message", "") if isinstance(error, dict) else ""
+        message = message if isinstance(message, str) else ""
         known = {"canceled", "unknown", "invalid_argument", "deadline_exceeded", "not_found", "already_exists", "permission_denied", "resource_exhausted", "failed_precondition", "aborted", "out_of_range", "unimplemented", "internal", "unavailable", "data_loss", "unauthenticated"}
         code = code if isinstance(code, str) and code in known else "unknown"
-        status = {"permission_denied": 403, "unauthenticated": 401, "resource_exhausted": 429, "deadline_exceeded": 504}.get(code, 502)
+        if code in {"resource_exhausted", "failed_precondition", "permission_denied"} and QUOTA_PATTERN.search(message):
+          raise upstream("Upstream account quota exhausted", "quota_exhausted", 429)
+        status = {"permission_denied": 403, "unauthenticated": 401, "resource_exhausted": 429, "deadline_exceeded": 504, "canceled": 499}.get(code, 502)
         raise upstream("Upstream Connect error", code, status)
       check_request(req, deadline)
       trailing = read(1)
+      req.last_activity = time.monotonic()
       check_request(req, deadline)
       if trailing:
         raise upstream("Bytes after Connect end-of-stream")
@@ -358,10 +403,11 @@ def receive(reader: BinaryIO, req: Request, deadline: float | None = None) -> Re
 
 
 class DirectClient:
-  def __init__(self, base_url: str = "https://server.codeium.com", timeout: float = 120, client_os: str | None = None) -> None:
+  def __init__(self, base_url: str = "https://server.codeium.com", timeout: float = 120, client_os: str | None = None, idle_timeout: float = 20) -> None:
     safe_base(base_url)
     self.base_url = base_url
     self.timeout = timeout
+    self.idle_timeout = idle_timeout
     self.client_os = client_os or true_os()
     if self.client_os not in {"linux", "mac", "windows", "ios"}:
       raise APIError("Invalid client OS")
@@ -387,9 +433,17 @@ class DirectClient:
           sock.close()
         except OSError:
           pass
+    req.last_activity = time.monotonic()
+    req.idle_expired = False
+    req.last_activity = time.monotonic()
+    req.idle_expired = False
     def watch() -> None:
       while not finished.wait(0.02):
-        if (req.cancel_event is not None and req.cancel_event.is_set()) or time.monotonic() >= deadline:
+        now = time.monotonic()
+        idle_out = self.idle_timeout and now - getattr(req, "last_activity", now) >= self.idle_timeout
+        if idle_out:
+          req.idle_expired = True
+        if (req.cancel_event is not None and req.cancel_event.is_set()) or now >= deadline or idle_out:
           abort()
     req.cancel_callback = abort
     watcher = threading.Thread(target=watch, name="upstream-deadline", daemon=True)

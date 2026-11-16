@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -74,12 +75,13 @@ class StateTests(unittest.TestCase):
 
   def test_keepalive_disabled_minimum_interval_one_account_and_block(self) -> None:
     app = Application(self.root)
+    app.pool.accounts.clear()
     app.pool.add(TOKEN)
     app.pool.add(TOKEN + "b")
     observations: list[str] = []
     class Probe:
       def __init__(self, *args: Any) -> None:
-        pass
+        self.idle_timeout: int | None = None
       def probe(self, token: str) -> None:
         observations.append(token)
         if token.endswith(TOKEN):
@@ -87,25 +89,25 @@ class StateTests(unittest.TestCase):
       def complete(self, *args: Any) -> Result:
         raise AssertionError("Keepalive must never infer")
     app.client_factory = Probe
+    app.keepalive.start = lambda: None
     app.keepalive.tick(app.keepalive.next_due + 500)
     self.assertEqual(observations, [])
     with self.assertRaises(APIError):
       app.update_settings({"keepalive_interval": 299})
     app.update_settings({"keepalive": True, "keepalive_interval": 300})
-    start = app.keepalive.next_due
+    start = time.monotonic()
+    app.keepalive.next_due = start
     app.keepalive.tick(start - 1)
     self.assertEqual(observations, [])
-    app.keepalive.tick(start)
+    app.keepalive.tick(start + 1)
     self.assertEqual(len(observations), 1)
     self.assertTrue(app.pool.public()[0]["keepalive_blocked"])
-    app.pool.accounts[0].cooldown_until = 0
     app.keepalive.tick(start + 299)
     self.assertEqual(len(observations), 1)
     app.keepalive.tick(start + 300)
-    self.assertEqual(len(observations), 2)
-    self.assertTrue(observations[-1].endswith(TOKEN + "b"))
+    self.assertEqual(len(observations), 1)
     app.keepalive.tick(start + 600)
-    self.assertEqual(len(observations), 3)
+    self.assertEqual(len(observations), 2)
     self.assertTrue(observations[-1].endswith(TOKEN + "b"))
     self.assertEqual(app.ledger.public()["totals"]["requests"], 0)
     self.assertTrue(Application(self.root).config()["keepalive"])

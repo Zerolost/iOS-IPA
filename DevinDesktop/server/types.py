@@ -59,6 +59,10 @@ class Request:
   stream: bool = False
   include_usage: bool = False
   request_id: str | None = None
+  upstream_token: str | None = field(default=None, repr=False, compare=False)
+  on_text: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+  last_activity: float | None = field(default=None, repr=False, compare=False)
+  idle_expired: bool = field(default=False, repr=False, compare=False)
   cancel_event: threading.Event | None = field(default=None, repr=False, compare=False)
   deadline: float | None = field(default=None, repr=False, compare=False)
   cancel_callback: Callable[[], None] | None = field(default=None, repr=False, compare=False)

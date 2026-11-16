@@ -9,6 +9,7 @@ from .types import APIError
 class SafeSettings(TypedDict):
   default_model: str
   timeout: int
+  idle_timeout: int
   keepalive: bool
   keepalive_interval: int
 
@@ -30,8 +31,8 @@ class BundlePreview(TypedDict):
   diff: dict[str, SettingChange]
 
 
-SettingKey = Literal["default_model", "timeout", "keepalive", "keepalive_interval"]
-_SETTING_KEYS: tuple[SettingKey, ...] = ("default_model", "timeout", "keepalive", "keepalive_interval")
+SettingKey = Literal["default_model", "timeout", "idle_timeout", "keepalive", "keepalive_interval"]
+_SETTING_KEYS: tuple[SettingKey, ...] = ("default_model", "timeout", "idle_timeout", "keepalive", "keepalive_interval")
 _BUNDLE_KEYS = frozenset({"schema_version", "product", "credentials_included", "settings"})
 _MODEL = re.compile(r"[A-Za-z0-9_./-]{1,160}")
 _SECRET_MARKER = re.compile(
@@ -78,13 +79,16 @@ def _settings(value: Any, exact: bool) -> SafeSettings:
   timeout = source["timeout"]
   interval = source["keepalive_interval"]
   keepalive = source["keepalive"]
-  if type(timeout) is not int or not 5 <= timeout <= 600:
-    raise APIError("timeout must be an integer in 5..600")
+  if type(timeout) is not int or not 5 <= timeout <= 300:
+    raise APIError("timeout must be an integer in 5..300")
+  idle_timeout = source["idle_timeout"]
+  if type(idle_timeout) is not int or not 5 <= idle_timeout <= 120:
+    raise APIError("idle_timeout must be an integer in 5..120")
   if type(keepalive) is not bool:
     raise APIError("keepalive must be a boolean")
   if type(interval) is not int or not 300 <= interval <= 86400:
     raise APIError("keepalive_interval must be an integer in 300..86400 seconds")
-  return {"default_model": model, "timeout": timeout, "keepalive": keepalive, "keepalive_interval": interval}
+  return {"default_model": model, "timeout": timeout, "idle_timeout": idle_timeout, "keepalive": keepalive, "keepalive_interval": interval}
 
 
 def export_bundle(settings: dict[str, Any]) -> ConfigBundle:

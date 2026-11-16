@@ -43,9 +43,46 @@ class PoolTests(unittest.TestCase):
     self.assertEqual(self.app.pool.public()[0]["status"], "ready")
     self.app.pool.release(second, None)
 
-  def test_retry_after_and_cancellation(self) -> None:
+  def test_transient_errors_and_cancellation_do_not_cooldown(self) -> None:
+    errors = [
+      APIError("Canceled", 499, "canceled"),
+      APIError("Total timeout", 504, "upstream_timeout"),
+      APIError("Idle timeout", 504, "upstream_idle_timeout"),
+      APIError("Disconnected", 502, "upstream_connection_error"),
+    ]
+    for error in errors:
+      with self.subTest(code=error.code):
+        lease = self.app.pool.acquire("model")
+        self.app.pool.release(lease, error)
+        account = self.app.pool.public()[0]
+        self.assertIsNone(account["cooldown_until"])
+        self.assertEqual(account["status"], "ready")
+        next_lease = self.app.pool.acquire("model")
+        self.app.pool.release(next_lease, None)
+
+  def test_quota_exhaustion_skips_account_until_manual_recovery(self) -> None:
+    self.app.pool.accounts.clear()
+    self.app.pool.add(TOKEN)
+    self.app.pool.add(TOKEN + "b")
     lease = self.app.pool.acquire("model")
-    error = status_error(429, "125")
+    exhausted = lease.id
+    self.app.pool.release(lease, APIError("Quota exhausted", 429, "quota_exhausted"))
+    self.assertEqual(self.app.pool.public()[0]["status"], "quota_exhausted")
+    selected = self.app.pool.acquire("model")
+    self.assertNotEqual(selected.id, exhausted)
+    self.app.pool.release(selected, None)
+    exhausted_again = self.app.pool.acquire("model")
+    self.assertEqual(exhausted_again.id, selected.id)
+    self.app.pool.release(exhausted_again, APIError("Quota exhausted", 429, "quota_exhausted"))
+    with self.assertRaises(APIError):
+      self.app.pool.acquire("model")
+    recovered = self.app.pool.recover_manual(exhausted)
+    self.assertEqual(recovered["status"], "ready")
+    self.assertEqual(self.app.pool.acquire("model").id, exhausted)
+
+  def test_temporary_rate_limit_retry_after_and_cancellation(self) -> None:
+    lease = self.app.pool.acquire("model")
+    error = status_error(429, "125", "Reached overall message rate limit; reset in 125 seconds")
     start = time.time()
     self.app.pool.release(lease, error)
     self.assertGreaterEqual(lease.account.cooldown_until, start + 125)
@@ -54,7 +91,7 @@ class PoolTests(unittest.TestCase):
     previous = self.app.pool.public()[0]
     self.app.pool.release(canceled, APIError("Canceled", 499, "canceled"))
     current = self.app.pool.public()[0]
-    self.assertEqual(current["last_error"], previous["last_error"])
+    self.assertEqual(current["last_error"], "canceled")
     self.assertEqual(current["cooldown_until"], previous["cooldown_until"])
     self.assertEqual(current["inflight"], 0)
 

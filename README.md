@@ -5,7 +5,7 @@
 | 项目 | 用途 | 运行环境 |
 |---|---|---|
 | [Devin](Devin/README.md) | 将 Devin Direct 接口接入本地 OpenAI Chat Completions 客户端，提供账号池和用量统计 | iOS 17+ |
-| [Devin Desktop](DevinDesktop/README.md) | 本地网页管理界面和 Python 后端，支持 Chat Completions、Responses、Anthropic Messages | Python 3.11+ |
+| [Devin Desktop](DevinDesktop/README.md) | 本地网页管理界面和 Python 后端，支持 Chat Completions、Responses、Anthropic Messages，并提供 WorkBuddy 反代、账号池和多协议治理 | Python 3.11+ |
 | [喜鹊路由](TelegramRouter/README.md) | 按规则或模型分类，将 Telegram 消息投递到频道、群和话题 | iOS 26+ |
 
 ## 从哪里开始

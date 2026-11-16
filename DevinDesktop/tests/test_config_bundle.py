@@ -15,7 +15,7 @@ from server.types import APIError
 class ConfigBundleTests(unittest.TestCase):
   def setUp(self) -> None:
     self.settings: dict[str, Any] = {"default_model": "swe-2-flash-medium", "timeout": 120,
-      "keepalive": False, "keepalive_interval": 300}
+      "idle_timeout": 20, "keepalive": False, "keepalive_interval": 300}
     self.current = {**self.settings, "mode": "direct", "storage": "memory",
       "direct_base_url": "https://example.invalid", "client_os": "linux", "streaming": "aggregate_sse"}
 
@@ -43,15 +43,15 @@ class ConfigBundleTests(unittest.TestCase):
     self.assertEqual(export_bundle(preview["candidate"]), bundle)
 
   def test_diff_only_changed_safe_fields(self) -> None:
-    target = {"default_model": "org/swe-2.5_custom", "timeout": 5,
+    target = {"default_model": "org/swe-2.5_custom", "timeout": 5, "idle_timeout": 120,
       "keepalive": True, "keepalive_interval": 86400}
     preview = preview_bundle(export_bundle(target), self.current)
     self.assertEqual(preview["candidate"], target)
     self.assertEqual(preview["diff"], {key: {"before": self.settings[key], "after": target[key]} for key in target})
     self.assertEqual(list(preview["diff"]), list(self.settings))
     bundle = export_bundle(self.settings)
-    bundle["settings"]["timeout"] = 600
-    self.assertEqual(preview_bundle(bundle, self.current)["diff"], {"timeout": {"before": 120, "after": 600}})
+    bundle["settings"]["timeout"] = 300
+    self.assertEqual(preview_bundle(bundle, self.current)["diff"], {"timeout": {"before": 120, "after": 300}})
 
   def test_no_mutation_or_shared_mutable_results(self) -> None:
     bundle = export_bundle(self.current)
@@ -129,7 +129,7 @@ class ConfigBundleTests(unittest.TestCase):
           self.assert_invalid(bundle)
 
   def test_integer_ranges_and_bool_rejection(self) -> None:
-    for key, low, high in (("timeout", 5, 600), ("keepalive_interval", 300, 86400)):
+    for key, low, high in (("timeout", 5, 300), ("idle_timeout", 5, 120), ("keepalive_interval", 300, 86400)):
       for value in (low, high):
         with self.subTest(key=key, valid=value):
           settings = {**self.settings, key: value}

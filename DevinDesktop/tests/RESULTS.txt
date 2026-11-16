@@ -1,3 +1,7 @@
+test_client_key_inference_and_model_allowlist (test_clientkeys.ClientKeyTests.test_client_key_inference_and_model_allowlist) ... ok
+test_create_list_and_no_secret_on_disk (test_clientkeys.ClientKeyTests.test_create_list_and_no_secret_on_disk) ... ok
+test_rate_limit_and_revoke (test_clientkeys.ClientKeyTests.test_rate_limit_and_revoke) ... ok
+test_rate_window_resets_after_sixty_seconds (test_clientkeys.ClientKeyTests.test_rate_window_resets_after_sixty_seconds) ... ok
 test_all_bundle_fields_are_required (test_config_bundle.ConfigBundleTests.test_all_bundle_fields_are_required) ... ok
 test_all_settings_fields_are_required (test_config_bundle.ConfigBundleTests.test_all_settings_fields_are_required) ... ok
 test_credentials_in_model_are_rejected_in_export_import_and_diff (test_config_bundle.ConfigBundleTests.test_credentials_in_model_are_rejected_in_export_import_and_diff) ... ok
@@ -40,10 +44,20 @@ test_invalid_tools_and_constraints_rejected (test_direct.DirectTests.test_invali
 test_malformed_and_truncated_streams_rejected (test_direct.DirectTests.test_malformed_and_truncated_streams_rejected) ... ok
 test_name_only_separate_calls_not_merged (test_direct.DirectTests.test_name_only_separate_calls_not_merged) ... ok
 test_none_suppresses_tools_and_encodes_choice (test_direct.DirectTests.test_none_suppresses_tools_and_encodes_choice) ... ok
+test_quota_error_classification_and_idle_timeout (test_direct.DirectTests.test_quota_error_classification_and_idle_timeout) ... ok
 test_raw_token_prefix_and_validation (test_direct.DirectTests.test_raw_token_prefix_and_validation) ... ok
 test_standalone_http_transport_uses_only_connect_rpc (test_direct.DirectTests.test_standalone_http_transport_uses_only_connect_rpc) ... ok
 test_tool_fragments_and_id_interleaving (test_direct.DirectTests.test_tool_fragments_and_id_interleaving) ... ok
 test_usage_repeated_snapshots_do_not_accumulate (test_direct.DirectTests.test_usage_repeated_snapshots_do_not_accumulate) ... ok
+test_anonymous_local_inference_without_login (test_direct_use.DirectUseTests.test_anonymous_local_inference_without_login) ... ok
+test_anonymous_setting_does_not_open_management (test_direct_use.DirectUseTests.test_anonymous_setting_does_not_open_management) ... ok
+test_default_requires_local_key (test_direct_use.DirectUseTests.test_default_requires_local_key) ... ok
+test_identical_request_loop_guard (test_direct_use.DirectUseTests.test_identical_request_loop_guard) ... ok
+test_read_only_probe_and_manual_recovery (test_direct_use.DirectUseTests.test_read_only_probe_and_manual_recovery) ... ok
+test_stateless_header_rejected_when_disabled (test_direct_use.DirectUseTests.test_stateless_header_rejected_when_disabled) ... ok
+test_stateless_token_never_persisted (test_direct_use.DirectUseTests.test_stateless_token_never_persisted) ... ok
+test_stateless_token_without_account_or_login (test_direct_use.DirectUseTests.test_stateless_token_without_account_or_login) ... ok
+test_quota_rotates_to_second_account_and_succeeds (test_e2e_rotation.RotationE2E.test_quota_rotates_to_second_account_and_succeeds) ... ok
 test_duplicate_json_keys_are_rejected_even_if_last_value_is_valid (test_ledger_integrity.LedgerIntegrityTests.test_duplicate_json_keys_are_rejected_even_if_last_value_is_valid) ... ok
 test_legacy_recent_validates_before_migration_and_preserves_null_zero (test_ledger_integrity.LedgerIntegrityTests.test_legacy_recent_validates_before_migration_and_preserves_null_zero) ... ok
 test_recent_aggregate_mismatch_and_resource_bounds (test_ledger_integrity.LedgerIntegrityTests.test_recent_aggregate_mismatch_and_resource_bounds) ... ok
@@ -53,17 +67,28 @@ test_recent_safe_identifiers_protocol_and_status_consistency (test_ledger_integr
 test_request_correlation_id_survives_restart_and_invalid_ids_are_replaced (test_ledger_integrity.LedgerIntegrityTests.test_request_correlation_id_survives_restart_and_invalid_ids_are_replaced) ... ok
 test_client_rst_cancels_upstream_and_records_once (test_lifecycle.LifecycleTests.test_client_rst_cancels_upstream_and_records_once) ... ok
 test_client_write_half_close_is_valid_json_and_sse (test_lifecycle.LifecycleTests.test_client_write_half_close_is_valid_json_and_sse) ... ok
+test_idle_timeout_interrupts_silent_upstream (test_lifecycle.LifecycleTests.test_idle_timeout_interrupts_silent_upstream) ... ok
+test_incremental_chat_streams_text_before_eos (test_lifecycle.LifecycleTests.test_incremental_chat_streams_text_before_eos) ... ok
+test_incremental_chat_streams_tool_calls (test_lifecycle.LifecycleTests.test_incremental_chat_streams_tool_calls) ... ok
 test_slow_resolver_wait_is_bounded_and_never_sends_late_rpc (test_lifecycle.LifecycleTests.test_slow_resolver_wait_is_bounded_and_never_sends_late_rpc) ... ok
 test_stream_error_after_headers_has_error_and_never_done (test_lifecycle.LifecycleTests.test_stream_error_after_headers_has_error_and_never_done) ... ok
 test_stream_fin_close_detected_by_heartbeat (test_lifecycle.LifecycleTests.test_stream_fin_close_detected_by_heartbeat) ... ok
 test_stream_headers_heartbeats_precede_aggregate_content (test_lifecycle.LifecycleTests.test_stream_headers_heartbeats_precede_aggregate_content) ... ok
 test_stream_timeout_is_error_event_no_done (test_lifecycle.LifecycleTests.test_stream_timeout_is_error_event_no_done) ... ok
 test_total_timeout_covers_headers_drip_and_eos_close (test_lifecycle.LifecycleTests.test_total_timeout_covers_headers_drip_and_eos_close) ... ok
+test_conversation_length_guard (test_loops.ToolLoopTests.test_conversation_length_guard) ... ok
+test_different_arguments_are_allowed (test_loops.ToolLoopTests.test_different_arguments_are_allowed) ... ok
+test_repeated_identical_tool_calls_are_rejected (test_loops.ToolLoopTests.test_repeated_identical_tool_calls_are_rejected) ... ok
+test_single_history_call_is_allowed (test_loops.ToolLoopTests.test_single_history_call_is_allowed) ... ok
+test_metrics_and_audit (test_metrics.MetricsTests.test_metrics_and_audit) ... ok
+test_prometheus_metrics_require_admin (test_metrics.MetricsTests.test_prometheus_metrics_require_admin) ... ok
 test_bad_nested_types_are_400 (test_pool.PoolTests.test_bad_nested_types_are_400) ... ok
 test_model_403_does_not_block_other_models (test_pool.PoolTests.test_model_403_does_not_block_other_models) ... ok
 test_probe_permission_is_account_wide (test_pool.PoolTests.test_probe_permission_is_account_wide) ... ok
-test_retry_after_and_cancellation (test_pool.PoolTests.test_retry_after_and_cancellation) ... ok
+test_quota_exhaustion_skips_account_until_manual_recovery (test_pool.PoolTests.test_quota_exhaustion_skips_account_until_manual_recovery) ... ok
 test_single_inflight_and_double_release_is_idempotent (test_pool.PoolTests.test_single_inflight_and_double_release_is_idempotent) ... ok
+test_temporary_rate_limit_retry_after_and_cancellation (test_pool.PoolTests.test_temporary_rate_limit_retry_after_and_cancellation) ... ok
+test_transient_errors_and_cancellation_do_not_cooldown (test_pool.PoolTests.test_transient_errors_and_cancellation_do_not_cooldown) ... ok
 test_anthropic_tool_result (test_protocols.ProtocolTests.test_anthropic_tool_result) ... ok
 test_chat_tool_history (test_protocols.ProtocolTests.test_chat_tool_history) ... ok
 test_chat_usage_only_when_requested (test_protocols.ProtocolTests.test_chat_usage_only_when_requested) ... ok
@@ -76,6 +101,9 @@ test_unknown_and_nonfinite_fields_rejected (test_protocols.ProtocolTests.test_un
 test_unsupported_content_and_arguments (test_protocols.ProtocolTests.test_unsupported_content_and_arguments) ... ok
 test_usage_cache_totals_and_anthropic_components (test_protocols.ProtocolTests.test_usage_cache_totals_and_anthropic_components) ... ok
 test_usage_missing_component_keeps_totals_unknown (test_protocols.ProtocolTests.test_usage_missing_component_keeps_totals_unknown) ... ok
+test_all_accounts_exhausted_returns_last_error (test_rotation.RotationTests.test_all_accounts_exhausted_returns_last_error) ... ok
+test_quota_exhausted_rotates_within_request (test_rotation.RotationTests.test_quota_exhausted_rotates_within_request) ... ok
+test_timeout_does_not_rotate_and_does_not_cooldown (test_rotation.RotationTests.test_timeout_does_not_rotate_and_does_not_cooldown) ... ok
 test_account_management_and_local_permissions (test_server.ServerTests.test_account_management_and_local_permissions) ... ok
 test_all_public_protocol_endpoints_and_sse (test_server.ServerTests.test_all_public_protocol_endpoints_and_sse) ... ok
 test_body_limit_json_and_unsupported_fields (test_server.ServerTests.test_body_limit_json_and_unsupported_fields) ... ok
@@ -85,6 +113,9 @@ test_pkce_callback_requires_state_and_auth_to_complete (test_server.ServerTests.
 test_public_health_and_sensitive_reads (test_server.ServerTests.test_public_health_and_sensitive_reads) ... ok
 test_rotation_and_no_retry_after_failure (test_server.ServerTests.test_rotation_and_no_retry_after_failure) ... ok
 test_static_files_never_expose_data_or_traverse (test_server.ServerTests.test_static_files_never_expose_data_or_traverse) ... ok
+test_empty_frames_stall_instead_of_looping (test_stall.StallTests.test_empty_frames_stall_instead_of_looping) ... ok
+test_many_frames_without_finish_hits_guard (test_stall.StallTests.test_many_frames_without_finish_hits_guard) ... ok
+test_normal_stream_unaffected (test_stall.StallTests.test_normal_stream_unaffected) ... ok
 test_corrupt_vault_and_ledger_fail_closed (test_state_auth.StateTests.test_corrupt_vault_and_ledger_fail_closed) ... ok
 test_fernet_storage_no_plaintext_and_restart (test_state_auth.StateTests.test_fernet_storage_no_plaintext_and_restart) ... ok
 test_keepalive_blocks_401_and_429 (test_state_auth.StateTests.test_keepalive_blocks_401_and_429) ... ok
@@ -104,8 +135,19 @@ test_daily_write_failure_still_returns_observation (test_usage_daily.DailyUsageT
 test_legacy_migration_preserves_counts_without_fabricating_history (test_usage_daily.DailyUsageTests.test_legacy_migration_preserves_counts_without_fabricating_history) ... ok
 test_retention_366_calendar_days_restart_and_idle_pruning (test_usage_daily.DailyUsageTests.test_retention_366_calendar_days_restart_and_idle_pruning) ... ok
 test_utc_boundary_sparse_days_and_snapshot_isolation (test_usage_daily.DailyUsageTests.test_utc_boundary_sparse_days_and_snapshot_isolation) ... ok
+test_default_weight_is_one (test_weights.WeightTests.test_default_weight_is_one) ... ok
+test_smooth_weighted_ratio_and_validation (test_weights.WeightTests.test_smooth_weighted_ratio_and_validation) ... ok
+test_weight_persists_with_encrypted_storage (test_weights.WeightTests.test_weight_persists_with_encrypted_storage) ... ok
+test_401_refreshes_and_retries_once (test_workbuddy.WorkBuddyTests.test_401_refreshes_and_retries_once) ... ok
+test_401_without_refresh_token_is_reported (test_workbuddy.WorkBuddyTests.test_401_without_refresh_token_is_reported) ... ok
+test_missing_token_returns_503 (test_workbuddy.WorkBuddyTests.test_missing_token_returns_503) ... ok
+test_models_endpoint (test_workbuddy.WorkBuddyTests.test_models_endpoint) ... ok
+test_non_stream_json_passthrough (test_workbuddy.WorkBuddyTests.test_non_stream_json_passthrough) ... ok
+test_runtime_config_and_clear_do_not_echo_token (test_workbuddy.WorkBuddyTests.test_runtime_config_and_clear_do_not_echo_token) ... ok
+test_stream_forwarded (test_workbuddy.WorkBuddyTests.test_stream_forwarded) ... ok
+test_token_header_requires_loopback_route (test_workbuddy.WorkBuddyTests.test_token_header_requires_loopback_route) ... ok
 
 ----------------------------------------------------------------------
-Ran 106 tests in 19.269s
+Ran 148 tests in 36.099s
 
 OK

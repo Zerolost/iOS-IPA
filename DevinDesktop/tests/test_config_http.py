@@ -184,7 +184,7 @@ class ConfigHTTPTests(unittest.TestCase):
     status, headers, bundle = self.call("GET", "/api/config/export")
     self.assertEqual(status, 200, "Config HTTP routes are not integrated")
     self.assertEqual(headers.get("Cache-Control"), "no-store")
-    self.assertEqual(set(bundle["settings"]), {"default_model", "timeout", "keepalive", "keepalive_interval"})
+    self.assertEqual(set(bundle["settings"]), {"default_model", "timeout", "idle_timeout", "keepalive", "keepalive_interval"})
     return bundle
 
   def test_export_preview_apply_roundtrip_and_replay(self) -> None:

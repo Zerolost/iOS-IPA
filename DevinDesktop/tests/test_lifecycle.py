@@ -104,6 +104,73 @@ def wait_for(check, seconds=1):
 
 
 class LifecycleTests(unittest.TestCase):
+  def test_idle_timeout_interrupts_silent_upstream(self):
+    def silent(handler):
+      threading.Event().wait(.15)
+    with upstream(silent) as base:
+      started = time.monotonic()
+      with self.assertRaises(APIError) as caught:
+        DirectClient(base, timeout=2, idle_timeout=.05).complete(parse("chat", BODY), TOKEN)
+    self.assertEqual((caught.exception.status, caught.exception.code), (504, "upstream_idle_timeout"))
+    self.assertLess(time.monotonic() - started, .8)
+
+  def test_incremental_chat_streams_text_before_eos(self):
+    ready, proceed = threading.Event(), threading.Event()
+    split = len(frame(blob(3, "validated answer") + integer(5, 2)))
+    def action(handler):
+      headers(handler, len(WIRE))
+      handler.wfile.write(WIRE[:split]); handler.wfile.flush()
+      ready.set(); proceed.wait(2)
+      handler.wfile.write(WIRE[split:]); handler.wfile.flush()
+    with upstream(action) as base, desktop(base) as (app, server):
+      app.settings["streaming"] = "incremental"
+      conn, response = request(server, app, True)
+      try:
+        self.assertTrue(ready.wait(1))
+        content = None
+        for _ in range(10):
+          line = response.readline()
+          if not line:
+            break
+          if line.startswith(b"data: "):
+            event = json.loads(line[6:])
+            choices = event.get("choices") or []
+            if choices and "validated answer" in json.dumps(choices[0].get("delta") or {}):
+              content = event
+              break
+        self.assertIsNotNone(content, "text chunk must arrive before upstream EOS")
+        proceed.set()
+        rest = response.read()
+        self.assertTrue(rest.endswith(b"data: [DONE]\n\n"))
+        self.assertNotIn(b"validated answer", rest)
+      finally:
+        proceed.set(); conn.close()
+
+  def test_incremental_chat_streams_tool_calls(self):
+    ready, proceed = threading.Event(), threading.Event()
+    first = frame(blob(6, blob(1, "c1") + blob(2, "lookup") + blob(3, "{}")) + integer(5, 10))
+    tool_wire = first + frame(b"{}", 2)
+    split = len(first)
+    def action(handler):
+      headers(handler, len(tool_wire))
+      handler.wfile.write(tool_wire[:split]); handler.wfile.flush()
+      ready.set(); proceed.wait(2)
+      handler.wfile.write(tool_wire[split:]); handler.wfile.flush()
+    body = {"messages": [{"role": "user", "content": "go"}], "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}], "stream": True}
+    with upstream(action) as base, desktop(base) as (app, server):
+      app.settings["streaming"] = "incremental"
+      conn, response = request(server, app, True, body=body)
+      try:
+        self.assertTrue(ready.wait(1))
+        proceed.set()
+        rest = response.read()
+        self.assertIn(b'"tool_calls"', rest)
+        self.assertIn(b'"name":"lookup"', rest)
+        self.assertIn(b'"finish_reason":"tool_calls"', rest)
+        self.assertTrue(rest.endswith(b"data: [DONE]\n\n"))
+      finally:
+        proceed.set(); conn.close()
+
   def test_stream_headers_heartbeats_precede_aggregate_content(self):
     ready, proceed = threading.Event(), threading.Event()
     def action(handler):
@@ -225,8 +292,8 @@ class LifecycleTests(unittest.TestCase):
           account = app.pool.public()[0]
           self.assertEqual(account["inflight"], 0)
           self.assertIsNone(account["cooldown_until"])
-          self.assertIsNone(account["last_error"])
-          self.assertIsNone(account["last_checked"])
+          self.assertEqual(account["last_error"], "canceled")
+          self.assertIsNotNone(account["last_checked"])
 
   def test_stream_fin_close_detected_by_heartbeat(self):
     ready, closed = threading.Event(), threading.Event()
