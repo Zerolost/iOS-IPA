@@ -117,13 +117,14 @@ class WorkBuddyTests(unittest.TestCase):
 
   def test_runtime_config_and_clear_do_not_echo_token(self) -> None:
     connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
-    connection.request('POST', '/api/workbuddy/config', json.dumps({'token': 'runtime-token', 'refresh_token': 'r', 'models': ['m1', 'm2']}), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.app.auth.key})
+    connection.request('POST', '/api/workbuddy/config', json.dumps({'token': 'runtime-token', 'refresh_token': 'r', 'models': ['m1', 'm2'], 'tokens': ['second-token']}), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.app.auth.key})
     response = connection.getresponse()
     raw = response.read()
     self.assertEqual(response.status, 200)
     self.assertNotIn(b'runtime-token', raw)
     self.assertTrue(self.app.workbuddy.configured())
     self.assertEqual(self.app.workbuddy.models, ['m1', 'm2'])
+    self.assertEqual(len(self.app.workbuddy.token_pool), 2)
     connection.close()
     self.assertEqual(self.call(BODY, token='')[0], 200)
     connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)

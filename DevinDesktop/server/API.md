@@ -63,7 +63,7 @@ GET /workbuddy/v1/models -> OpenAI model list from WORKBUDDY_MODELS (default ["d
 
 GET /workbuddy/health -> {"configured":boolean,"base":string,"models":[string],"refresh":boolean,"tokens":number}.
 
-POST /api/workbuddy/config {"token":string,"refresh_token":string optional,"uid":string optional,"domain":string optional,"enterprise_id":string optional,"models":[string] optional} -> WorkBuddy status. Stores the credential only in process memory; never persists, returns or logs it. Requires the admin/local key.
+POST /api/workbuddy/config {"token":string,"refresh_token":string optional,"uid":string optional,"domain":string optional,"enterprise_id":string optional,"models":[string] optional,"tokens":[string] optional} -> WorkBuddy status. Stores the credential only in process memory; never persists, returns or logs it. Requires the admin/local key.
 
 POST /api/workbuddy/clear {} -> status with configured=false. Clears in-memory WorkBuddy credentials.
 

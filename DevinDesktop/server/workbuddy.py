@@ -62,10 +62,18 @@ class WorkBuddyProxy:
       raise APIError("Invalid WorkBuddy credential field", 400, "workbuddy_config_invalid")
     return value
 
-  def configure(self, token: Any, refresh_token: Any = "", uid: Any = "", domain: Any = "", enterprise_id: Any = "", models: Any = None) -> dict[str, Any]:
+  def configure(self, token: Any, refresh_token: Any = "", uid: Any = "", domain: Any = "", enterprise_id: Any = "", models: Any = None, tokens: Any = None) -> dict[str, Any]:
     cleaned = self._clean(token)
     if not cleaned:
       raise APIError("WorkBuddy token is required", 400, "workbuddy_config_invalid")
+    pool: list[str] = [cleaned]
+    if tokens is not None:
+      if not isinstance(tokens, list) or len(tokens) > 32:
+        raise APIError("tokens must be an array of at most 32 identifiers", 400, "workbuddy_config_invalid")
+      for item in tokens:
+        value = self._clean(item)
+        if value and value not in pool:
+          pool.append(value)
     if models is not None:
       if not isinstance(models, list) or len(models) > 64:
         raise APIError("models must be an array of at most 64 identifiers", 400, "workbuddy_config_invalid")
@@ -77,7 +85,7 @@ class WorkBuddyProxy:
         clean_models.append(value)
       self.models = clean_models or ["default"]
     self.token = cleaned
-    self.token_pool = [cleaned]
+    self.token_pool = pool
     self.pool_index = 0
     self.refresh_token = self._clean(refresh_token)
     self.uid = self._clean(uid)

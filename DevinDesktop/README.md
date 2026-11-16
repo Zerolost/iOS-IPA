@@ -114,7 +114,7 @@ CLI 与桌面服务共用已验证的 Direct 协议、超时和错误处理；�
 
 同一服务提供 WorkBuddy（CodeBuddy）适配，入口为 `http://127.0.0.1:8765/workbuddy/v1`，OpenAI 兼容，支持 `/models` 与 `/chat/completions`（JSON 和 SSE）。
 
-在启动服务前设置 `WORKBUDDY_TOKEN`；也可用 `WORKBUDDY_BASE` 覆盖上游地址、`WORKBUDDY_MODELS` 声明模型列表、`WORKBUDDY_DEVICE_TOKEN` 传入设备头。需要多个 access token 时用 `WORKBUDDY_TOKENS`（逗号分隔），遇到 401 会轮换到下一个 token；`WORKBUDDY_REFRESH_TOKEN` 只对单 token 模式生效。可用 `WORKBUDDY_UID`、`WORKBUDDY_DOMAIN`、`WORKBUDDY_ENTERPRISE_ID` 补齐账号头，`WORKBUDDY_ORIGIN`、`WORKBUDDY_CLIENT_VERSION`、`WORKBUDDY_UA` 覆盖默认的 CodeBuddy 来源与客户端指纹。也可以直接在“协议与接入”页粘贴 token 保存到当前进程；该值只在内存中，重启后失效，不会写入设置文件。回环请求还可以逐次传入 `X-WorkBuddy-Token`，该值只用于当次请求，不写盘、不返回、不进日志。适配器只做协议转换与转发，仍要求有效的上游凭据，不提供鉴权绕过。
+在启动服务前设置 `WORKBUDDY_TOKEN`；也可用 `WORKBUDDY_BASE` 覆盖上游地址、`WORKBUDDY_MODELS` 声明模型列表、`WORKBUDDY_DEVICE_TOKEN` 传入设备头。需要多个 access token 时用 `WORKBUDDY_TOKENS`（逗号分隔），遇到 401 会轮换到下一个 token；`WORKBUDDY_REFRESH_TOKEN` 只对单 token 模式生效。可用 `WORKBUDDY_UID`、`WORKBUDDY_DOMAIN`、`WORKBUDDY_ENTERPRISE_ID` 补齐账号头，`WORKBUDDY_ORIGIN`、`WORKBUDDY_CLIENT_VERSION`、`WORKBUDDY_UA` 覆盖默认的 CodeBuddy 来源与客户端指纹。也可以直接在“协议与接入”页粘贴 token 保存到当前进程；“额外 Token”每行一个，用于 401 轮换。该值只在内存中，重启后失效，不会写入设置文件。回环请求还可以逐次传入 `X-WorkBuddy-Token`，该值只用于当次请求，不写盘、不返回、不进日志。适配器只做协议转换与转发，仍要求有效的上游凭据，不提供鉴权绕过。
 
 ```sh
 export WORKBUDDY_TOKEN='…'

@@ -719,8 +719,8 @@ class Handler(BaseHTTPRequestHandler):
       else:
         self.send_json(self.app.config_transfer.apply(body, owner))
     elif path == "/api/workbuddy/config":
-      fields(body, {"token", "refresh_token", "uid", "domain", "enterprise_id", "models"}, "workbuddy config")
-      status = self.app.workbuddy.configure(body.get("token"), body.get("refresh_token", ""), body.get("uid", ""), body.get("domain", ""), body.get("enterprise_id", ""), body.get("models"))
+      fields(body, {"token", "refresh_token", "uid", "domain", "enterprise_id", "models", "tokens"}, "workbuddy config")
+      status = self.app.workbuddy.configure(body.get("token"), body.get("refresh_token", ""), body.get("uid", ""), body.get("domain", ""), body.get("enterprise_id", ""), body.get("models"), body.get("tokens"))
       self.app.audit.record("workbuddy.configure")
       self.send_json(status)
     elif path == "/api/workbuddy/clear":
