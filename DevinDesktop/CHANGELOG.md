@@ -7,7 +7,7 @@
 - 可选逐块流式：`streaming=incremental` 时 Chat Completions 先发送文本增量，工具调用与最终校验在结束时完成；默认仍为聚合 SSE。
 - 平滑加权轮询：账号权重 1–100，账号页可修改；连续失败会临时降低优先级，成功恢复，取消不计失败。
 - 客户端 Key：只保存 SHA-256 哈希，支持模型白名单、每分钟请求上限、一次性密钥展示和立即撤销；与本地管理 Key 分离。
-- WorkBuddy 反代：`/workbuddy/v1/chat/completions` 支持 JSON 与 SSE，`/workbuddy/v1/models`；支持环境变量或回环请求头凭据、设备头、401 自动刷新、运行时内存配置和用量记录。
+- WorkBuddy 反代：`/workbuddy/v1/chat/completions` 支持 JSON 与 SSE，`/workbuddy/v1/models`；支持环境变量或回环请求头凭据、设备头、401 自动刷新或多 token 轮换、运行时内存配置和用量记录。
 - 运维与体验：账号最近错误/冷却剩余/耗时展示、只读检查、恢复、权重；`/api/metrics`、`/metrics`、`/api/audit`；测试请求可取消；部署页运行指标卡。
 - 配置：新增 `idle_timeout`、`streaming`、`allow_anonymous_local`、`allow_stateless_token`；无凭据配置迁移保持只迁移安全设置。
 

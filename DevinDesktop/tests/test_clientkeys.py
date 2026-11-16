@@ -84,6 +84,8 @@ class ClientKeyTests(unittest.TestCase):
     self.assertEqual(status, 403)
     status, _, _ = self.call('GET', '/api/keys', token=secret)
     self.assertEqual(status, 403)
+    status, _, _ = self.call('POST', '/workbuddy/v1/chat/completions', BODY, token=secret)
+    self.assertEqual(status, 403)
 
   def test_rate_window_resets_after_sixty_seconds(self) -> None:
     key_id, _ = self.create('window', 1, [])

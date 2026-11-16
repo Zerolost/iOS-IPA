@@ -19,7 +19,7 @@ class WorkBuddyProxy:
   def __init__(self, base: str | None = None, token: str | None = None, device_token: str | None = None,
     models: list[str] | None = None, timeout: float = 120, idle_timeout: float = 20,
     refresh_token: str | None = None, uid: str | None = None, domain: str | None = None,
-    enterprise_id: str | None = None) -> None:
+    enterprise_id: str | None = None, tokens: list[str] | None = None) -> None:
     self.base = (base or os.environ.get("WORKBUDDY_BASE", DEFAULT_BASE)).rstrip("/")
     self.token = token if token is not None else os.environ.get("WORKBUDDY_TOKEN", "")
     self.device_token = device_token if device_token is not None else os.environ.get("WORKBUDDY_DEVICE_TOKEN", "")
@@ -35,6 +35,15 @@ class WorkBuddyProxy:
     self.models = raw_models or ["default"]
     self.timeout = max(5.0, timeout)
     self.idle_timeout = max(5.0, idle_timeout)
+    raw_tokens = tokens if tokens is not None else [part.strip() for part in os.environ.get("WORKBUDDY_TOKENS", "").split(",") if part.strip()]
+    self.token_pool = []
+    for candidate in [self.token, *raw_tokens]:
+      cleaned = self._clean(candidate)
+      if cleaned and cleaned not in self.token_pool:
+        self.token_pool.append(cleaned)
+    self.pool_index = 0
+    if self.token_pool:
+      self.token = self.token_pool[0]
     self._validate()
 
   def _validate(self) -> None:
@@ -68,6 +77,8 @@ class WorkBuddyProxy:
         clean_models.append(value)
       self.models = clean_models or ["default"]
     self.token = cleaned
+    self.token_pool = [cleaned]
+    self.pool_index = 0
     self.refresh_token = self._clean(refresh_token)
     self.uid = self._clean(uid)
     self.domain = self._clean(domain)
@@ -76,6 +87,8 @@ class WorkBuddyProxy:
 
   def clear(self) -> dict[str, Any]:
     self.token = ""
+    self.token_pool = []
+    self.pool_index = 0
     self.refresh_token = ""
     self.uid = ""
     self.domain = ""
@@ -83,7 +96,7 @@ class WorkBuddyProxy:
     return self.status()
 
   def status(self) -> dict[str, Any]:
-    return {"configured": self.configured(), "base": self.base, "models": list(self.models), "refresh": bool(self.refresh_token)}
+    return {"configured": self.configured(), "base": self.base, "models": list(self.models), "refresh": bool(self.refresh_token), "tokens": len(self.token_pool)}
 
   def _headers(self, token: str, stream: bool) -> dict[str, str]:
     headers: dict[str, str] = {
@@ -168,7 +181,7 @@ class WorkBuddyProxy:
       raise APIError("Invalid WorkBuddy token", 400, "workbuddy_token_invalid")
     return token
 
-  def _request(self, body: dict[str, Any], token: str, stream: bool, retried: bool = False) -> tuple[http.client.HTTPResponse, http.client.HTTPConnection]:
+  def _request(self, body: dict[str, Any], token: str, stream: bool, retried: bool = False, attempt: int = 0) -> tuple[http.client.HTTPResponse, http.client.HTTPConnection]:
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(payload) > 2 * 1024 * 1024:
       raise APIError("WorkBuddy request body too large", 413, "body_too_large")
@@ -183,8 +196,17 @@ class WorkBuddyProxy:
       finally:
         connection.close()
       if status == 401:
-        if not retried and token == self.token and self.refresh_token:
-          return self._request(body, self.refresh(), stream, True)
+        if not retried and token == self.token and self.refresh_token and len(self.token_pool) <= 1:
+          new_token = self.refresh()
+          if self.token_pool:
+            self.token_pool[0] = new_token
+          else:
+            self.token_pool = [new_token]
+          return self._request(body, new_token, stream, True, attempt)
+        if token == self.token and len(self.token_pool) > 1 and attempt < len(self.token_pool) - 1:
+          self.pool_index = (self.pool_index + 1) % len(self.token_pool)
+          self.token = self.token_pool[self.pool_index]
+          return self._request(body, self.token, stream, True, attempt + 1)
         raise APIError("WorkBuddy token rejected", 401, "workbuddy_unauthenticated", "upstream_error")
       if status == 429:
         error = APIError("WorkBuddy rate limited", 429, "workbuddy_rate_limited", "upstream_error")

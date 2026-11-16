@@ -140,15 +140,17 @@ test_default_weight_is_one (test_weights.WeightTests.test_default_weight_is_one)
 test_smooth_weighted_ratio_and_validation (test_weights.WeightTests.test_smooth_weighted_ratio_and_validation) ... ok
 test_weight_persists_with_encrypted_storage (test_weights.WeightTests.test_weight_persists_with_encrypted_storage) ... ok
 test_401_refreshes_and_retries_once (test_workbuddy.WorkBuddyTests.test_401_refreshes_and_retries_once) ... ok
+test_401_rotates_to_second_token (test_workbuddy.WorkBuddyTests.test_401_rotates_to_second_token) ... ok
 test_401_without_refresh_token_is_reported (test_workbuddy.WorkBuddyTests.test_401_without_refresh_token_is_reported) ... ok
 test_missing_token_returns_503 (test_workbuddy.WorkBuddyTests.test_missing_token_returns_503) ... ok
 test_models_endpoint (test_workbuddy.WorkBuddyTests.test_models_endpoint) ... ok
 test_non_stream_json_passthrough (test_workbuddy.WorkBuddyTests.test_non_stream_json_passthrough) ... ok
 test_runtime_config_and_clear_do_not_echo_token (test_workbuddy.WorkBuddyTests.test_runtime_config_and_clear_do_not_echo_token) ... ok
+test_runtime_token_is_not_exported (test_workbuddy.WorkBuddyTests.test_runtime_token_is_not_exported) ... ok
 test_stream_forwarded (test_workbuddy.WorkBuddyTests.test_stream_forwarded) ... ok
 test_token_header_requires_loopback_route (test_workbuddy.WorkBuddyTests.test_token_header_requires_loopback_route) ... ok
 
 ----------------------------------------------------------------------
-Ran 149 tests in 35.527s
+Ran 151 tests in 37.162s
 
 OK

@@ -140,6 +140,24 @@ class WorkBuddyTests(unittest.TestCase):
     self.assertEqual(status, 401)
     self.assertIn(b'workbuddy_unauthenticated', raw)
 
+  def test_runtime_token_is_not_exported(self) -> None:
+    self.app.workbuddy.configure('very-secret-workbuddy-token', refresh_token='secret-refresh')
+    connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+    connection.request('GET', '/api/config/export', headers={'Authorization': 'Bearer ' + self.app.auth.key})
+    response = connection.getresponse()
+    raw = response.read()
+    self.assertEqual(response.status, 200)
+    self.assertNotIn(b'very-secret-workbuddy-token', raw)
+    self.assertNotIn(b'secret-refresh', raw)
+    connection.close()
+
+  def test_401_rotates_to_second_token(self) -> None:
+    self.app.workbuddy = type(self.app.workbuddy)(base=f'http://127.0.0.1:{self.upstream.server_port}', token='old-token', tokens=['second-token'], timeout=5, idle_timeout=5)
+    status, _, raw = self.call(BODY, token='old-token')
+    self.assertEqual(status, 200)
+    self.assertEqual(self.app.workbuddy.token, 'second-token')
+    self.assertEqual(len(self.app.workbuddy.token_pool), 2)
+
   def test_models_endpoint(self) -> None:
     connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
     connection.request('GET', '/workbuddy/v1/models', headers={'Authorization': 'Bearer ' + self.app.auth.key})

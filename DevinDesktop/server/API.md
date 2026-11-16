@@ -61,13 +61,13 @@ Client keys may call only GET /v1/models and the three inference POST routes. Th
 
 GET /workbuddy/v1/models -> OpenAI model list from WORKBUDDY_MODELS (default ["default"]).
 
-GET /workbuddy/health -> {"configured":boolean,"base":string,"models":[string],"refresh":boolean}.
+GET /workbuddy/health -> {"configured":boolean,"base":string,"models":[string],"refresh":boolean,"tokens":number}.
 
 POST /api/workbuddy/config {"token":string,"refresh_token":string optional,"uid":string optional,"domain":string optional,"enterprise_id":string optional,"models":[string] optional} -> WorkBuddy status. Stores the credential only in process memory; never persists, returns or logs it. Requires the admin/local key.
 
 POST /api/workbuddy/clear {} -> status with configured=false. Clears in-memory WorkBuddy credentials.
 
-POST /workbuddy/v1/chat/completions -> OpenAI-compatible JSON or SSE passthrough to WORKBUDDY_BASE/v2/chat/completions. Token resolution: X-WorkBuddy-Token (loopback only, per request) or WORKBUDDY_TOKEN. Optional WORKBUDDY_DEVICE_TOKEN is sent as X-Device-Token. If WORKBUDDY_REFRESH_TOKEN is set and upstream returns 401 for the configured token, the adapter calls /v2/plugin/auth/token/refresh once and retries; optional WORKBUDDY_UID, WORKBUDDY_DOMAIN and WORKBUDDY_ENTERPRISE_ID fill account headers. Upstream 401 -> 401 workbuddy_unauthenticated; 429 -> 429 workbuddy_rate_limited with Retry-After; missing token -> 503 workbuddy_token_missing; other upstream failure -> 502 workbuddy_upstream_error. No credential is persisted or logged. Requires a valid upstream token; no authentication bypass.
+POST /workbuddy/v1/chat/completions -> OpenAI-compatible JSON or SSE passthrough to WORKBUDDY_BASE/v2/chat/completions. Token resolution: X-WorkBuddy-Token (loopback only, per request) or WORKBUDDY_TOKEN; WORKBUDDY_TOKENS accepts a comma-separated pool and rotates to the next token on 401 (refresh applies only to single-token mode). Optional WORKBUDDY_DEVICE_TOKEN is sent as X-Device-Token. If WORKBUDDY_REFRESH_TOKEN is set and upstream returns 401 for the configured token, the adapter calls /v2/plugin/auth/token/refresh once and retries; optional WORKBUDDY_UID, WORKBUDDY_DOMAIN and WORKBUDDY_ENTERPRISE_ID fill account headers. Upstream 401 -> 401 workbuddy_unauthenticated; 429 -> 429 workbuddy_rate_limited with Retry-After; missing token -> 503 workbuddy_token_missing; other upstream failure -> 502 workbuddy_upstream_error. No credential is persisted or logged. Requires a valid upstream token; no authentication bypass.
 
 
 POST /api/test {"protocol":"chat|responses|messages","model":"optional model","prompt":"optional text"} -> {"ok":true,"protocol":string,"model":string,"duration_ms":number,"text":string,"tool_calls":array,"usage":object}. Executes exactly one explicitly requested upstream call, no retry to another account. Errors use normal envelope and HTTP status. UI must not auto-trigger.
