@@ -109,6 +109,7 @@ class Account:
   blocked: bool = False
   blocked_models: set[str] = field(default_factory=set)
   quota_exhausted: bool = False
+  consecutive_failures: int = 0
   last_duration_ms: float | None = None
   weight: int = 1
   current_weight: float = field(default=0.0, repr=False, compare=False)
@@ -119,7 +120,8 @@ class Account:
       "inflight": self.inflight, "last_checked": self.last_checked, "cooldown_until": self.cooldown_until,
       "last_error": self.last_error, "persistent": persistent, "keepalive_blocked": self.keepalive_blocked,
       "blocked_models": sorted(self.blocked_models), "max_inflight": 1, "quota_exhausted": self.quota_exhausted,
-      "weight": self.weight, "last_duration_ms": self.last_duration_ms}
+      "weight": self.weight, "last_duration_ms": self.last_duration_ms,
+      "consecutive_failures": self.consecutive_failures}
 
 
 @dataclass
@@ -277,16 +279,21 @@ class AccountPool:
         raise
       return account.public(self.vault.mode != "memory")
 
+  @staticmethod
+  def priority(account: Account) -> float:
+    return account.weight / (1 + min(account.consecutive_failures, 5))
+
   def acquire(self, model: str = "swe-2-flash-medium") -> Lease:
     with self.lock:
       candidates: list[Account] = [account for account in self.accounts
         if self.eligible(account) and model not in account.blocked_models]
       if not candidates:
         raise APIError("No enabled healthy account available for this model", 503, "no_healthy_account", "service_unavailable")
-      total: int = sum(account.weight for account in candidates)
-      for account in candidates:
-        account.current_weight += account.weight
-      chosen: Account = max(candidates, key=lambda account: account.current_weight)
+      scored: list[tuple[Account, float]] = [(account, self.priority(account)) for account in candidates]
+      total: float = sum(score for _, score in scored)
+      for account, score in scored:
+        account.current_weight += score
+      chosen: Account = max(scored, key=lambda pair: pair[0].current_weight)[0]
       chosen.current_weight -= total
       chosen.inflight = 1
       return Lease(chosen, model)
@@ -303,9 +310,15 @@ class AccountPool:
       if error and error.code in {"canceled", "upstream_timeout", "upstream_idle_timeout", "upstream_stalled", "upstream_connection_error", "probe_failed"}:
         account.last_checked = time.time()
         account.last_error = error.code
+        if error.code != "canceled":
+          account.consecutive_failures = min(account.consecutive_failures + 1, 100)
         return
       account.last_checked = time.time()
       account.last_error = error.code if error else None
+      if error:
+        account.consecutive_failures = min(account.consecutive_failures + 1, 100)
+      else:
+        account.consecutive_failures = 0
       if error:
         if error.code == "quota_exhausted":
           account.quota_exhausted = True

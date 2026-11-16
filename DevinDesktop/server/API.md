@@ -23,7 +23,7 @@ Both settings default false. A valid upstream CLI token is still required; there
 
 GET /api/status -> {"version":"0.1.0","mode":"direct","endpoint":"http://127.0.0.1:8765/v1","protocols":["chat","responses","messages"],"keepalive":false,"default_model":"swe-2-flash-medium","accounts":{"total":0,"enabled":0,"healthy":0},"storage":"memory|fernet","streaming":"aggregate_sse","web_sessions_created":0,"login":{"available":true,"verified_live":false,"method":"official_cli_pkce"}}
 
-GET /api/accounts -> {"accounts":[{"id":"acc_...","label":"Account 1","status":"ready|disabled|cooldown","enabled":true,"inflight":0,"last_checked":null,"cooldown_until":null,"last_error":null,"persistent":false}]}. No tokens, token snippets or account email unless user uses it as label.
+GET /api/accounts -> {"accounts":[{"id":"acc_...","label":"Account 1","status":"ready|disabled|cooldown|needs_login|blocked|quota_exhausted","enabled":true,"inflight":0,"last_checked":null,"cooldown_until":null,"last_error":null,"persistent":false,"blocked_models":[],"quota_exhausted":false,"weight":1,"last_duration_ms":null,"consecutive_failures":0}]}. No tokens, token snippets or account email unless user uses it as label.
 
 POST /api/accounts/import {"token":"raw CLI JWT or devin-session-token$JWT","label":"Optional label"} -> 201 {"account":<safe account>}. Token is accepted only in JSON body; never echoed. Default storage is memory, encrypted persistence opt-in. Not a Web bearer token.
 

@@ -135,6 +135,7 @@ test_daily_write_failure_still_returns_observation (test_usage_daily.DailyUsageT
 test_legacy_migration_preserves_counts_without_fabricating_history (test_usage_daily.DailyUsageTests.test_legacy_migration_preserves_counts_without_fabricating_history) ... ok
 test_retention_366_calendar_days_restart_and_idle_pruning (test_usage_daily.DailyUsageTests.test_retention_366_calendar_days_restart_and_idle_pruning) ... ok
 test_utc_boundary_sparse_days_and_snapshot_isolation (test_usage_daily.DailyUsageTests.test_utc_boundary_sparse_days_and_snapshot_isolation) ... ok
+test_consecutive_failures_lower_priority_and_cancel_is_neutral (test_weights.WeightTests.test_consecutive_failures_lower_priority_and_cancel_is_neutral) ... ok
 test_default_weight_is_one (test_weights.WeightTests.test_default_weight_is_one) ... ok
 test_smooth_weighted_ratio_and_validation (test_weights.WeightTests.test_smooth_weighted_ratio_and_validation) ... ok
 test_weight_persists_with_encrypted_storage (test_weights.WeightTests.test_weight_persists_with_encrypted_storage) ... ok
@@ -148,6 +149,6 @@ test_stream_forwarded (test_workbuddy.WorkBuddyTests.test_stream_forwarded) ... 
 test_token_header_requires_loopback_route (test_workbuddy.WorkBuddyTests.test_token_header_requires_loopback_route) ... ok
 
 ----------------------------------------------------------------------
-Ran 148 tests in 36.099s
+Ran 149 tests in 35.658s
 
 OK

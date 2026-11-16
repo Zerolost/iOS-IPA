@@ -31,6 +31,21 @@ class WeightTests(unittest.TestCase):
           app.pool.set_weight(first['id'], bad)  # type: ignore[arg-type]
       self.assertEqual(app.pool.public()[0]['weight'], 3)
 
+  def test_consecutive_failures_lower_priority_and_cancel_is_neutral(self):
+    with tempfile.TemporaryDirectory() as directory:
+      app = Application(Path(directory))
+      app.pool.add(TOKEN_A, 'A')
+      account = app.pool.accounts[0]
+      self.assertEqual(app.pool.priority(account), 1.0)
+      account.consecutive_failures = 5
+      self.assertAlmostEqual(app.pool.priority(account), 1 / 6)
+      lease = app.pool.acquire('model')
+      app.pool.release(lease, APIError('canceled', 499, 'canceled'))
+      self.assertEqual(account.consecutive_failures, 5)
+      lease = app.pool.acquire('model')
+      app.pool.release(lease, APIError('timeout', 504, 'upstream_timeout'))
+      self.assertEqual(account.consecutive_failures, 6)
+
   def test_weight_persists_with_encrypted_storage(self):
     with tempfile.TemporaryDirectory() as directory:
       app = Application(Path(directory), storage='fernet')
