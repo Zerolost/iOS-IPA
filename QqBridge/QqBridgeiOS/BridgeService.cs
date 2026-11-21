@@ -21,6 +21,8 @@ public sealed class BridgeService
 
   public bool IsOnline => _ctx?.IsOnline ?? false;
   public long Uin { get; private set; }
+  public Monitor Stats { get; } = new();
+  public string SignServerUrl { get; set; } = "https://sign.lagrangecore.org";
 
   public BridgeService()
   {
@@ -61,6 +63,9 @@ public sealed class BridgeService
       GetOptimumServer = false  // iOS 无 ping 能力，必须关
     };
 
+    if (!string.IsNullOrWhiteSpace(SignServerUrl))
+      config.SignProvider = new CustomSignProvider(SignServerUrl);
+
     _ctx = BotFactory.Create(config, keystore);
 
     _ctx.EventInvoker.RegisterEvent<BotRefreshKeystoreEvent>(async (BotContext c, BotRefreshKeystoreEvent e) =>
@@ -76,16 +81,35 @@ public sealed class BridgeService
     });
 
     _ctx.EventInvoker.RegisterEvent<BotLoginEvent>((BotContext c, BotLoginEvent e) =>
-      Emit(e.Success ? "登录成功" : $"登录失败 state={e.State}"));
+    {
+      if (e.Success)
+      {
+        lock (Stats) Stats.Online = true;
+        Emit("登录成功");
+        return;
+      }
+      int code = (int)e.State;
+      string reason = code switch
+      {
+        0 => "成功", 1 => "密码错误", 2 => "需要验证码", 3 => "接收异常",
+        15 => "token过期", 40 => "账号被封", 155 => "操作超时", 160 => "需要短信",
+        162 => "短信发送失败", 163 => "短信验证码错误", 167 => "登录被拒绝",
+        204 => "设备锁", 235 => "版本过旧", 237 => "环境高风险", 239 => "新设备锁",
+        240 => "未知", _ => "未知"
+      };
+      Emit($"登录失败：{reason}（state={code}）");
+    });
 
     _ctx.EventInvoker.RegisterEvent<BotOnlineEvent>((BotContext c, BotOnlineEvent e) =>
     {
+      lock (Stats) Stats.Online = true;
       Emit($"已上线（{e.Reason}）");
       OnlineChanged?.Invoke(true);
     });
 
     _ctx.EventInvoker.RegisterEvent<BotOfflineEvent>((BotContext c, BotOfflineEvent e) =>
     {
+      lock (Stats) Stats.Online = false;
       Emit($"已离线（{e.Reason}）{e.Tips}");
       OnlineChanged?.Invoke(false);
     });
@@ -94,7 +118,11 @@ public sealed class BridgeService
       Emit($"需要新设备验证：{e.Url}"));
 
     bool ok = await _ctx.Login(_cts.Token);
-    if (ok) await SaveAsync(_ctx.Keystore);
+    if (ok)
+    {
+      lock (Stats) Stats.Online = true;
+      await SaveAsync(_ctx.Keystore);
+    }
     return ok;
   }
 

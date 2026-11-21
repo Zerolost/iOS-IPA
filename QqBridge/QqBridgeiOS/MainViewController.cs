@@ -7,240 +7,435 @@ namespace QqBridge;
 public sealed class MainViewController : UIViewController
 {
   readonly BridgeService _bridge = new();
-  readonly CloudSync _cloud;
+  readonly GitHubSource _github;
 
   UIScrollView _scrollView = null!;
   UIView _contentView = null!;
   UILabel _titleLabel = null!;
-  UITextField _uinField = null!;
-  UITextField _sourceField = null!;
-  UITextField _targetField = null!;
-  UIView _uinCard = null!;
-  UIView _sourceCard = null!;
-  UIView _targetCard = null!;
   UILabel _statusLabel = null!;
   UIImageView _qrView = null!;
+  UITextField _uinField = null!;
+  UITextField _signField = null!;
+  UITextField _repoField = null!;
+  UITextField _branchField = null!;
+  UITextField _pathField = null!;
+  UITextField _tokenField = null!;
+  UITextField _targetField = null!;
+  UITextField _extField = null!;
+  UITextField[] _inputFields = Array.Empty<UITextField>();
+  UIView[] _inputCards = Array.Empty<UIView>();
+  UIButton _loginButton = null!;
+  UIButton _syncButton = null!;
+  UIView _monitorPanel = null!;
+  UILabel _monitorLabel = null!;
   UITextView _logView = null!;
-  UIButton _startButton = null!;
-  UIButton _sendButton = null!;
+  bool _loginInProgress;
+  bool _syncInProgress;
 
   public MainViewController()
   {
-    _cloud = new CloudSync(_bridge);
+    _github = new GitHubSource(_bridge);
   }
 
   public override void ViewDidLoad()
   {
     base.ViewDidLoad();
-    View!.BackgroundColor = UIColor.SystemBackground;
-
-    _scrollView = new UIScrollView { BackgroundColor = UIColor.SystemBackground };
-    View.AddSubview(_scrollView);
-    _contentView = new UIView { BackgroundColor = UIColor.SystemBackground };
-    _scrollView.AddSubview(_contentView);
-
-    _titleLabel = new UILabel
+    InvokeOnMainThread(() =>
     {
-      Text = "QQ Bridge",
-      Font = UIFont.SystemFontOfSize(30, UIFontWeight.Bold),
-      TextAlignment = UITextAlignment.Center
-    };
-    _contentView.AddSubview(_titleLabel);
+      View!.BackgroundColor = UIColor.SystemBackground;
+      _scrollView = new UIScrollView
+      {
+        BackgroundColor = UIColor.SystemBackground,
+        KeyboardDismissMode = UIScrollViewKeyboardDismissMode.OnDrag
+      };
+      _contentView = new UIView { BackgroundColor = UIColor.SystemBackground };
+      View.AddSubview(_scrollView);
+      _scrollView.AddSubview(_contentView);
 
-    _statusLabel = new UILabel
-    {
-      Text = "未登录",
-      Font = UIFont.SystemFontOfSize(15),
-      TextColor = UIColor.SecondaryLabel,
-      TextAlignment = UITextAlignment.Center
-    };
-    _contentView.AddSubview(_statusLabel);
+      _titleLabel = new UILabel
+      {
+        Text = "QQ Bridge",
+        Font = UIFont.SystemFontOfSize(30, UIFontWeight.Bold),
+        TextAlignment = UITextAlignment.Center
+      };
+      _statusLabel = new UILabel
+      {
+        Text = "未登录",
+        Font = UIFont.SystemFontOfSize(15),
+        TextColor = UIColor.SecondaryLabel,
+        TextAlignment = UITextAlignment.Center
+      };
+      _qrView = new UIImageView
+      {
+        ContentMode = UIViewContentMode.ScaleAspectFit,
+        Hidden = true
+      };
+      _contentView.AddSubview(_titleLabel);
+      _contentView.AddSubview(_statusLabel);
+      _contentView.AddSubview(_qrView);
 
-    _qrView = new UIImageView { ContentMode = UIViewContentMode.ScaleAspectFit, Hidden = true };
-    _contentView.AddSubview(_qrView);
+      _uinField = MakeField("QQ 号", UIKeyboardType.NumberPad);
+      _signField = MakeField("签名服务器", UIKeyboardType.Url);
+      _signField.Text = "https://sign.lagrangecore.org";
+      _repoField = MakeField("owner/repo");
+      _branchField = MakeField("分支");
+      _branchField.Text = "main";
+      _pathField = MakeField("docs/upload");
+      _tokenField = MakeField("私密仓库需要");
+      _tokenField.SecureTextEntry = false;
+      _targetField = MakeField("目标群号/好友号", UIKeyboardType.NumberPad);
+      _extField = MakeField(".png,.jpg,.pdf，空=全部");
+      _inputFields = new[]
+      {
+        _uinField, _signField, _repoField, _branchField,
+        _pathField, _tokenField, _targetField, _extField
+      };
+      _inputCards = new UIView[_inputFields.Length];
+      for (int i = 0; i < _inputFields.Length; i++)
+      {
+        _inputCards[i] = Card(_inputFields[i]);
+        _contentView.AddSubview(_inputCards[i]);
+      }
 
-    _uinField = MakeField("QQ 号");
-    _sourceField = MakeField("云端清单 URL（JSON）");
-    _targetField = MakeField("目标群号 / 好友号");
-    _uinCard = Card(_uinField);
-    _sourceCard = Card(_sourceField);
-    _targetCard = Card(_targetField);
-    _contentView.AddSubview(_uinCard);
-    _contentView.AddSubview(_sourceCard);
-    _contentView.AddSubview(_targetCard);
+      _loginButton = MakeButton("扫码登录", UIColor.SystemBlue, UIColor.White);
+      _loginButton.TouchUpInside += async (_, _) => await LoginAsync();
+      _syncButton = MakeButton("立即同步", UIColor.SecondarySystemFill, UIColor.Label);
+      _syncButton.TouchUpInside += async (_, _) => await SyncAsync();
+      _contentView.AddSubview(_loginButton);
+      _contentView.AddSubview(_syncButton);
 
-    _startButton = UIButton.FromType(UIButtonType.System);
-    _startButton.SetTitle("扫码登录", UIControlState.Normal);
-    _startButton.TitleLabel!.Font = UIFont.SystemFontOfSize(17, UIFontWeight.Semibold);
-    _startButton.BackgroundColor = UIColor.SystemBlue;
-    _startButton.SetTitleColor(UIColor.White, UIControlState.Normal);
-    _startButton.Layer.CornerRadius = 14;
-    _startButton.TouchUpInside += async (_, _) => await StartAsync();
-    _contentView.AddSubview(_startButton);
+      _monitorPanel = new UIView
+      {
+        BackgroundColor = UIColor.SecondarySystemBackground,
+        Layer = { CornerRadius = 12 }
+      };
+      _monitorLabel = new UILabel
+      {
+        Font = UIFont.FromName("Menlo", 12) ?? UIFont.SystemFontOfSize(12),
+        TextColor = UIColor.Label,
+        Lines = 0
+      };
+      _monitorPanel.AddSubview(_monitorLabel);
+      _contentView.AddSubview(_monitorPanel);
+      _logView = new UITextView
+      {
+        Editable = false,
+        ScrollEnabled = true,
+        Font = UIFont.FromName("Menlo", 11) ?? UIFont.SystemFontOfSize(11),
+        TextColor = UIColor.Label,
+        BackgroundColor = UIColor.SecondarySystemBackground,
+        Layer = { CornerRadius = 12 },
+        TextContainerInset = new UIEdgeInsets(10, 10, 10, 10)
+      };
+      _contentView.AddSubview(_logView);
 
-    _sendButton = UIButton.FromType(UIButtonType.System);
-    _sendButton.SetTitle("立即同步云端", UIControlState.Normal);
-    _sendButton.TitleLabel!.Font = UIFont.SystemFontOfSize(17, UIFontWeight.Semibold);
-    _sendButton.BackgroundColor = UIColor.SecondarySystemFill;
-    _sendButton.SetTitleColor(UIColor.Label, UIControlState.Normal);
-    _sendButton.Layer.CornerRadius = 14;
-    _sendButton.TouchUpInside += async (_, _) => await SyncNowAsync();
-    _contentView.AddSubview(_sendButton);
+      _bridge.Log += AppendLog;
+      _bridge.QrCodeReady += ShowQr;
+      _bridge.OnlineChanged += online => InvokeOnMainThread(() =>
+      {
+        _statusLabel.Text = online ? $"在线 · {_bridge.Uin}" : "已离线";
+        _statusLabel.TextColor = online ? UIColor.SystemGreen : UIColor.SecondaryLabel;
+        RefreshMonitor();
+      });
+      _github.Log += msg =>
+      {
+        AppendLog(msg);
+        RefreshMonitor();
+      };
 
-    _logView = new UITextView
-    {
-      Editable = false,
-      ScrollEnabled = true,
-      Font = UIFont.FromName("Menlo", 11) ?? UIFont.SystemFontOfSize(11),
-      BackgroundColor = UIColor.SecondarySystemBackground,
-      Layer = { CornerRadius = 12 },
-      TextContainerInset = new UIEdgeInsets(10, 10, 10, 10)
-    };
-    _contentView.AddSubview(_logView);
-
-    _bridge.Log += AppendLog;
-    _bridge.QrCodeReady += ShowQr;
-    _bridge.OnlineChanged += online =>
-    {
-      _statusLabel.Text = online ? $"在线 · {_bridge.Uin}" : "已离线";
-      _statusLabel.TextColor = online ? UIColor.SystemGreen : UIColor.SecondaryLabel;
-    };
-    _cloud.Log += AppendLog;
-
-    AppendLog("就绪。填入 QQ 号后点「扫码登录」。");
+      RestoreConfig();
+      foreach (var field in _inputFields)
+        field.EditingChanged += (_, _) => SaveConfig();
+      RefreshMonitor();
+      AppendLog("就绪。填入 QQ 号后点「扫码登录」；GitHub 目标默认按群发送。");
+    });
   }
 
-  // 每次完整重算 frame，确保多次布局调用结果一致。
   public override void ViewDidLayoutSubviews()
   {
     base.ViewDidLayoutSubviews();
-    nfloat width = View.Bounds.Width;
-    nfloat safeTop = View.SafeAreaInsets.Top;
-    nfloat contentWidth = width - 40;
-    nfloat y = 20;
+    InvokeOnMainThread(() =>
+    {
+      if (_scrollView is null || View is null) return;
+      nfloat width = View.Bounds.Width;
+      nfloat safeTop = View.SafeAreaInsets.Top;
+      nfloat height = (nfloat)Math.Max(0, (double)(View.Bounds.Height - safeTop - View.SafeAreaInsets.Bottom));
+      nfloat contentWidth = (nfloat)Math.Max(0, (double)(width - 40));
+      nfloat y = 20;
+      const int gap = 14;
 
-    _scrollView.Frame = new CGRect(0, safeTop, width, View.Bounds.Height - safeTop - View.SafeAreaInsets.Bottom);
-    _titleLabel.Frame = new CGRect(20, y, contentWidth, 40);
-    y += 40 + 14;
-    _statusLabel.Frame = new CGRect(20, y, contentWidth, 24);
-    y += 24 + 14;
-    _qrView.Frame = new CGRect(20, y, contentWidth, 200);
-    _qrView.Hidden = _qrView.Image == null;
-    y += (_qrView.Hidden ? 0 : 200) + 14;
+      _scrollView.Frame = new CGRect(0, safeTop, width, height);
+      _titleLabel.Frame = new CGRect(20, y, contentWidth, 40);
+      y += 40 + gap;
+      _statusLabel.Frame = new CGRect(20, y, contentWidth, 24);
+      y += 24 + gap;
+      nfloat qrHeight = _qrView.Hidden ? 0 : 200;
+      _qrView.Frame = new CGRect(20, y, contentWidth, qrHeight);
+      if (qrHeight > 0) y += qrHeight + gap;
 
-    _uinCard.Frame = new CGRect(20, y, contentWidth, 50);
-    _uinField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
-    y += 50 + 14;
-    _sourceCard.Frame = new CGRect(20, y, contentWidth, 50);
-    _sourceField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
-    y += 50 + 14;
-    _targetCard.Frame = new CGRect(20, y, contentWidth, 50);
-    _targetField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
-    y += 50 + 14;
-    _startButton.Frame = new CGRect(20, y, contentWidth, 50);
-    y += 50 + 14;
-    _sendButton.Frame = new CGRect(20, y, contentWidth, 50);
-    y += 50 + 14;
-    _logView.Frame = new CGRect(20, y, contentWidth, 180);
-    y += 180 + 24;
-
-    _contentView.Frame = new CGRect(0, 0, width, y);
-    _scrollView.ContentSize = new CGSize(width, y);
+      for (int i = 0; i < _inputCards.Length; i++)
+      {
+        _inputCards[i].Frame = new CGRect(20, y, contentWidth, 50);
+        _inputFields[i].Frame = new CGRect(14, 0, (nfloat)Math.Max(0, (double)(contentWidth - 28)), 50);
+        y += 50 + gap;
+      }
+      _loginButton.Frame = new CGRect(20, y, contentWidth, 50);
+      y += 50 + gap;
+      _syncButton.Frame = new CGRect(20, y, contentWidth, 50);
+      y += 50 + gap;
+      _monitorPanel.Frame = new CGRect(20, y, contentWidth, 120);
+      _monitorLabel.Frame = new CGRect(12, 10, (nfloat)Math.Max(0, (double)(contentWidth - 24)), 100);
+      y += 120 + gap;
+      _logView.Frame = new CGRect(20, y, contentWidth, 180);
+      y += 180 + 20;
+      _contentView.Frame = new CGRect(0, 0, width, y);
+      _scrollView.ContentSize = new CGSize(width, y);
+    });
   }
 
-  static UITextField MakeField(string placeholder) => new()
+  // 这些工厂仅在 ViewDidLoad 的主线程回调内调用。
+  static UITextField MakeField(string placeholder, UIKeyboardType keyboard = UIKeyboardType.Default) => new()
   {
     Placeholder = placeholder,
     BorderStyle = UITextBorderStyle.None,
     Font = UIFont.SystemFontOfSize(15),
-    KeyboardType = UIKeyboardType.NumberPad
+    KeyboardType = keyboard,
+    AutocapitalizationType = UITextAutocapitalizationType.None,
+    AutocorrectionType = UITextAutocorrectionType.No,
+    SpellCheckingType = UITextSpellCheckingType.No
   };
 
-  static UIView Card(UIView inner)
+  static UIView Card(UITextField field)
   {
     var card = new UIView
     {
       BackgroundColor = UIColor.SecondarySystemBackground,
       Layer = { CornerRadius = 14 }
     };
-    card.AddSubview(inner);
+    card.AddSubview(field);
     return card;
   }
 
-  async Task StartAsync()
+  static UIButton MakeButton(string title, UIColor background, UIColor foreground)
   {
-    if (!long.TryParse(_uinField.Text, out long uin) || uin <= 0)
+    var button = UIButton.FromType(UIButtonType.System);
+    button.SetTitle(title, UIControlState.Normal);
+    button.TitleLabel!.Font = UIFont.SystemFontOfSize(17, UIFontWeight.Semibold);
+    button.BackgroundColor = background;
+    button.SetTitleColor(foreground, UIControlState.Normal);
+    button.Layer.CornerRadius = 14;
+    return button;
+  }
+
+  async Task LoginAsync()
+  {
+    long uin = 0;
+    bool ready = false;
+    InvokeOnMainThread(() =>
     {
-      AppendLog("QQ 号无效");
-      return;
-    }
-    _startButton.Enabled = false;
-    _startButton.SetTitle("登录中…", UIControlState.Disabled);
-    AppendLog($"开始登录 {uin}");
-
-    KeepAlive.Start();
-
-    _cloud.Config.SourceUrl = _sourceField.Text ?? "";
-    _cloud.Config.TargetUin = long.TryParse(_targetField.Text, out long t) ? t : 0;
-    _cloud.Config.Enabled = !string.IsNullOrWhiteSpace(_cloud.Config.SourceUrl) && _cloud.Config.TargetUin > 0;
-    _cloud.Config.IntervalSec = 300;
+      if (_loginInProgress || _syncInProgress) return;
+      if (_bridge.IsOnline)
+      {
+        AppendLog("QQ 已在线，无需重复登录。");
+        return;
+      }
+      if (!long.TryParse(_uinField.Text, out uin) || uin <= 0)
+      {
+        AppendLog("QQ 号无效，必须为正整数。");
+        return;
+      }
+      _bridge.SignServerUrl = (_signField.Text ?? "").Trim();
+      ApplyGitHubConfig();
+      _github.Stop();
+      _loginInProgress = true;
+      ready = true;
+      _loginButton.SetTitle("登录中…", UIControlState.Normal);
+      _loginButton.SetTitle("登录中…", UIControlState.Disabled);
+      _loginButton.Enabled = false;
+      _syncButton.Enabled = false;
+      _statusLabel.Text = "登录中…";
+      _statusLabel.TextColor = UIColor.SecondaryLabel;
+      _qrView.Hidden = true;
+      View!.EndEditing(true);
+      View.SetNeedsLayout();
+    });
+    if (!ready) return;
 
     try
     {
+      AppendLog($"开始登录 {uin}");
+      KeepAlive.Start();
       bool ok = await _bridge.StartAsync(uin, CancellationToken.None);
-      if (!ok) { AppendLog("登录失败"); return; }
-      _statusLabel.Text = $"在线 · {uin}";
-      _statusLabel.TextColor = UIColor.SystemGreen;
-      _qrView.Hidden = true;
-      _startButton.SetTitle("已登录", UIControlState.Normal);
-      if (_cloud.Config.Enabled)
+      if (!ok)
       {
-        _cloud.Start();
-        AppendLog($"云端轮询已启动，每 {_cloud.Config.IntervalSec} 秒");
+        AppendLog("登录失败，请查看上方具体错误码。");
+        InvokeOnMainThread(() =>
+        {
+          _statusLabel.Text = "登录失败";
+          _statusLabel.TextColor = UIColor.SecondaryLabel;
+        });
+        return;
+      }
+      InvokeOnMainThread(() =>
+      {
+        _statusLabel.Text = $"在线 · {_bridge.Uin}";
+        _statusLabel.TextColor = UIColor.SystemGreen;
+        _qrView.Hidden = true;
+        View!.SetNeedsLayout();
+      });
+      if (_github.Config.Enabled)
+      {
+        _github.Start();
+        AppendLog($"GitHub 轮询已启动，每 {_github.Config.IntervalSec} 秒。");
       }
     }
-    catch (Exception e)
+    catch (Exception ex)
     {
-      AppendLog($"异常：{e.Message}");
+      AppendLog($"登录异常：{ex.Message}");
+      InvokeOnMainThread(() =>
+      {
+        _statusLabel.Text = "登录异常";
+        _statusLabel.TextColor = UIColor.SecondaryLabel;
+      });
     }
     finally
     {
-      _startButton.Enabled = true;
+      InvokeOnMainThread(() =>
+      {
+        _loginInProgress = false;
+        _loginButton.SetTitle("扫码登录", UIControlState.Normal);
+        _loginButton.SetTitle("扫码登录", UIControlState.Disabled);
+        _loginButton.Enabled = true;
+        _syncButton.Enabled = true;
+      });
+      RefreshMonitor();
     }
   }
 
-  async Task SyncNowAsync()
+  async Task SyncAsync()
   {
-    _cloud.Config.SourceUrl = _sourceField.Text ?? "";
-    _cloud.Config.TargetUin = long.TryParse(_targetField.Text, out long t) ? t : 0;
-    if (string.IsNullOrWhiteSpace(_cloud.Config.SourceUrl) || _cloud.Config.TargetUin <= 0)
-    {
-      AppendLog("请先填云端 URL 和目标号");
-      return;
-    }
-    try
-    {
-      int n = await _cloud.PollOnceAsync(CancellationToken.None);
-      AppendLog(n == 0 ? "没有新条目" : $"已发送 {n} 条");
-    }
-    catch (Exception e) { AppendLog($"同步失败：{e.Message}"); }
-  }
-
-  void ShowQr(byte[] png)
-  {
+    bool ready = false;
     InvokeOnMainThread(() =>
     {
-      _qrView.Image = UIImage.LoadFromData(NSData.FromArray(png));
-      _qrView.Hidden = false;
-      _statusLabel.Text = "请扫码";
-      View.SetNeedsLayout();
+      if (_syncInProgress || _loginInProgress) return;
+      ApplyGitHubConfig();
+      if (!_github.Config.Enabled)
+      {
+        AppendLog("请填写有效的 owner/repo 和正整数目标群号/好友号。");
+        return;
+      }
+      _syncInProgress = true;
+      ready = true;
+      _syncButton.Enabled = false;
+      _loginButton.Enabled = false;
+      View!.EndEditing(true);
     });
+    if (!ready) return;
+
+    try
+    {
+      int failuresBefore;
+      lock (_bridge.Stats) failuresBefore = _bridge.Stats.FailCount;
+      int count = await _github.PollOnceAsync(CancellationToken.None);
+      bool hadErrors;
+      lock (_bridge.Stats) hadErrors = _bridge.Stats.FailCount > failuresBefore;
+      AppendLog(hadErrors
+        ? $"同步结束：发送 {count} 条，存在错误，请查看日志。"
+        : $"同步完成：发送 {count} 条。");
+    }
+    catch (Exception ex)
+    {
+      AppendLog($"同步失败：{ex.Message}");
+    }
+    finally
+    {
+      InvokeOnMainThread(() =>
+      {
+        _syncInProgress = false;
+        _syncButton.Enabled = true;
+        _loginButton.Enabled = true;
+      });
+      RefreshMonitor();
+    }
   }
 
-  void AppendLog(string msg) => InvokeOnMainThread(() =>
+  void ApplyGitHubConfig() => InvokeOnMainThread(() =>
   {
-    _logView.Text += $"[{DateTime.Now:HH:mm:ss}] {msg}\n";
-    var len = _logView.Text!.Length;
-    if (len > 0) _logView.ScrollRangeToVisible(new NSRange(len - 1, 1));
+    string[] repository = (_repoField.Text ?? "").Trim().Split('/');
+    bool validRepository = repository.Length == 2
+      && !string.IsNullOrWhiteSpace(repository[0])
+      && !string.IsNullOrWhiteSpace(repository[1]);
+    long target = long.TryParse(_targetField.Text, out long parsed) && parsed > 0 ? parsed : 0;
+    var previous = _github.Config;
+    _github.Config = new GitHubConfig
+    {
+      Owner = validRepository ? repository[0].Trim() : "",
+      Repo = validRepository ? repository[1].Trim() : "",
+      Branch = string.IsNullOrWhiteSpace(_branchField.Text) ? "main" : _branchField.Text!.Trim(),
+      Path = (_pathField.Text ?? "").Trim().Trim('/'),
+      Token = (_tokenField.Text ?? "").Trim(),
+      TargetType = previous.TargetType,
+      TargetUin = target,
+      Extensions = (_extField.Text ?? "").Trim().Replace('，', ','),
+      IntervalSec = previous.IntervalSec,
+      Recursive = previous.Recursive,
+      Enabled = validRepository && target > 0
+    };
+    SaveConfig();
+  });
+
+  void RestoreConfig() => InvokeOnMainThread(() =>
+  {
+    var defaults = NSUserDefaults.StandardUserDefaults;
+    _uinField.Text = defaults.StringForKey("uin") ?? "";
+    _signField.Text = defaults.StringForKey("signUrl") ?? "https://sign.lagrangecore.org";
+    _repoField.Text = defaults.StringForKey("repo") ?? "";
+    _branchField.Text = defaults.StringForKey("branch") ?? "main";
+    _pathField.Text = defaults.StringForKey("path") ?? "";
+    _tokenField.Text = defaults.StringForKey("token") ?? "";
+    _targetField.Text = defaults.StringForKey("target") ?? "";
+    _extField.Text = defaults.StringForKey("ext") ?? "";
+  });
+
+  void SaveConfig() => InvokeOnMainThread(() =>
+  {
+    var defaults = NSUserDefaults.StandardUserDefaults;
+    defaults.SetString(_uinField.Text ?? "", "uin");
+    defaults.SetString(_signField.Text ?? "", "signUrl");
+    defaults.SetString(_repoField.Text ?? "", "repo");
+    defaults.SetString(_branchField.Text ?? "", "branch");
+    defaults.SetString(_pathField.Text ?? "", "path");
+    defaults.SetString(_tokenField.Text ?? "", "token");
+    defaults.SetString(_targetField.Text ?? "", "target");
+    defaults.SetString(_extField.Text ?? "", "ext");
+  });
+
+  void RefreshMonitor() => InvokeOnMainThread(() =>
+  {
+    _monitorLabel.Text = _bridge.Stats.Summary();
+  });
+
+  void ShowQr(byte[] png) => InvokeOnMainThread(() =>
+  {
+    using var data = NSData.FromArray(png);
+    var image = UIImage.LoadFromData(data);
+    if (image is null)
+    {
+      AppendLog("二维码图片解析失败。");
+      return;
+    }
+    _qrView.Image = image;
+    _qrView.Hidden = false;
+    _statusLabel.Text = "请使用 QQ 扫码登录";
+    _statusLabel.TextColor = UIColor.SecondaryLabel;
+    View!.SetNeedsLayout();
+  });
+
+  void AppendLog(string message) => InvokeOnMainThread(() =>
+  {
+    _logView.Text = (_logView.Text ?? "") + $"[{DateTime.Now:HH:mm:ss}] {message}\n";
+    int length = _logView.Text!.Length;
+    if (length > 0)
+      _logView.ScrollRangeToVisible(new NSRange(length - 1, 1));
   });
 }
