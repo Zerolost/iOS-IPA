@@ -6,6 +6,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        r: [macos-26, macos-15, macos-latest]
+        r: [ubuntu-latest]
     steps:
       - run: echo "runner=${{ matrix.r }}"; uname -a
