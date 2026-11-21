@@ -1,0 +1,96 @@
+name: Build QqBridge Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'QqBridge/**'
+      - '.github/workflows/qqbridge.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned IPA (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: QqBridge
+          sparse-checkout-cone-mode: true
+
+      - name: Select Xcode 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app 2>/dev/null | sort -V || true
+          CAND=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -z "$CAND" ]; then CAND=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n1 || true); fi
+          if [ -z "$CAND" ]; then CAND="$(xcode-select -p | sed 's#/Contents/Developer##')"; fi
+          echo "Selected: $CAND"
+          sudo xcode-select -s "${CAND}/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -oE 'iphoneos[0-9.]+' | head -n1
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # iOS workload 只发 macOS 版；linux 上装会直接报 not supported
+      - name: Install iOS workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload install ios
+          dotnet workload list
+
+      - name: Build unsigned .app
+        shell: bash
+        working-directory: QqBridge/QqBridgeiOS
+        run: |
+          set -euo pipefail
+          dotnet publish QqBridgeiOS.csproj \
+            -c Release \
+            -f net10.0-ios \
+            -r ios-arm64 \
+            -p:EnableCodeSigning=false \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -o "$GITHUB_WORKSPACE/out/publish"
+
+      - name: Package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find out/publish -maxdepth 2 -name "*.app" -type d | head -n1)
+          [ -n "$APP" ] || { echo "::error::未找到 .app"; find out -maxdepth 3 | head -50; exit 1; }
+          echo "app bundle: $APP"
+          rm -rf out/Payload QqBridge.ipa
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out
+          zip -qr ../QqBridge.ipa Payload
+          cd ..
+          ls -lh QqBridge.ipa
+          shasum -a 256 QqBridge.ipa > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: QqBridge-unsigned-ipa
+          path: |
+            QqBridge.ipa
+            SHA256SUMS.txt
+          retention-days: 30
