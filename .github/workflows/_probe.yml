@@ -1,0 +1,11 @@
+name: probe-runner
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ${{ matrix.r }}
+    strategy:
+      fail-fast: false
+      matrix:
+        r: [macos-26, macos-15, macos-latest]
+    steps:
+      - run: echo "runner=${{ matrix.r }}"; uname -a
