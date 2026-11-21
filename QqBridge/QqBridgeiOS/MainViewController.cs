@@ -9,13 +9,20 @@ public sealed class MainViewController : UIViewController
   readonly BridgeService _bridge = new();
   readonly CloudSync _cloud;
 
+  UIScrollView _scrollView = null!;
+  UIView _contentView = null!;
+  UILabel _titleLabel = null!;
   UITextField _uinField = null!;
   UITextField _sourceField = null!;
   UITextField _targetField = null!;
+  UIView _uinCard = null!;
+  UIView _sourceCard = null!;
+  UIView _targetCard = null!;
   UILabel _statusLabel = null!;
   UIImageView _qrView = null!;
   UITextView _logView = null!;
   UIButton _startButton = null!;
+  UIButton _sendButton = null!;
 
   public MainViewController()
   {
@@ -27,23 +34,18 @@ public sealed class MainViewController : UIViewController
     base.ViewDidLoad();
     View!.BackgroundColor = UIColor.SystemBackground;
 
-    var scroll = new UIScrollView { TranslatesAutoresizingMaskIntoConstraints = false };
-    View.AddSubview(scroll);
-    var stack = new UIStackView
-    {
-      Axis = UILayoutConstraintAxis.Vertical,
-      Spacing = 14,
-      TranslatesAutoresizingMaskIntoConstraints = false
-    };
-    scroll.AddSubview(stack);
+    _scrollView = new UIScrollView { BackgroundColor = UIColor.SystemBackground };
+    View.AddSubview(_scrollView);
+    _contentView = new UIView { BackgroundColor = UIColor.SystemBackground };
+    _scrollView.AddSubview(_contentView);
 
-    var title = new UILabel
+    _titleLabel = new UILabel
     {
       Text = "QQ Bridge",
       Font = UIFont.SystemFontOfSize(30, UIFontWeight.Bold),
       TextAlignment = UITextAlignment.Center
     };
-    stack.AddArrangedSubview(title);
+    _contentView.AddSubview(_titleLabel);
 
     _statusLabel = new UILabel
     {
@@ -52,23 +54,20 @@ public sealed class MainViewController : UIViewController
       TextColor = UIColor.SecondaryLabel,
       TextAlignment = UITextAlignment.Center
     };
-    stack.AddArrangedSubview(_statusLabel);
+    _contentView.AddSubview(_statusLabel);
 
-    _qrView = new UIImageView
-    {
-      ContentMode = UIViewContentMode.ScaleAspectFit,
-      Hidden = true
-    };
-    _qrView.HeightAnchor.ConstraintEqualTo(200).Active = true;
-    stack.AddArrangedSubview(_qrView);
+    _qrView = new UIImageView { ContentMode = UIViewContentMode.ScaleAspectFit, Hidden = true };
+    _contentView.AddSubview(_qrView);
 
     _uinField = MakeField("QQ 号");
     _sourceField = MakeField("云端清单 URL（JSON）");
     _targetField = MakeField("目标群号 / 好友号");
-
-    stack.AddArrangedSubview(Card(_uinField));
-    stack.AddArrangedSubview(Card(_sourceField));
-    stack.AddArrangedSubview(Card(_targetField));
+    _uinCard = Card(_uinField);
+    _sourceCard = Card(_sourceField);
+    _targetCard = Card(_targetField);
+    _contentView.AddSubview(_uinCard);
+    _contentView.AddSubview(_sourceCard);
+    _contentView.AddSubview(_targetCard);
 
     _startButton = UIButton.FromType(UIButtonType.System);
     _startButton.SetTitle("扫码登录", UIControlState.Normal);
@@ -76,46 +75,28 @@ public sealed class MainViewController : UIViewController
     _startButton.BackgroundColor = UIColor.SystemBlue;
     _startButton.SetTitleColor(UIColor.White, UIControlState.Normal);
     _startButton.Layer.CornerRadius = 14;
-    _startButton.HeightAnchor.ConstraintEqualTo(50).Active = true;
     _startButton.TouchUpInside += async (_, _) => await StartAsync();
-    stack.AddArrangedSubview(_startButton);
+    _contentView.AddSubview(_startButton);
 
-    var sendButton = UIButton.FromType(UIButtonType.System);
-    sendButton.SetTitle("立即同步云端", UIControlState.Normal);
-    sendButton.TitleLabel!.Font = UIFont.SystemFontOfSize(17, UIFontWeight.Semibold);
-    sendButton.BackgroundColor = UIColor.SecondarySystemFill;
-    sendButton.SetTitleColor(UIColor.Label, UIControlState.Normal);
-    sendButton.Layer.CornerRadius = 14;
-    sendButton.HeightAnchor.ConstraintEqualTo(50).Active = true;
-    sendButton.TouchUpInside += async (_, _) => await SyncNowAsync();
-    stack.AddArrangedSubview(sendButton);
+    _sendButton = UIButton.FromType(UIButtonType.System);
+    _sendButton.SetTitle("立即同步云端", UIControlState.Normal);
+    _sendButton.TitleLabel!.Font = UIFont.SystemFontOfSize(17, UIFontWeight.Semibold);
+    _sendButton.BackgroundColor = UIColor.SecondarySystemFill;
+    _sendButton.SetTitleColor(UIColor.Label, UIControlState.Normal);
+    _sendButton.Layer.CornerRadius = 14;
+    _sendButton.TouchUpInside += async (_, _) => await SyncNowAsync();
+    _contentView.AddSubview(_sendButton);
 
     _logView = new UITextView
     {
       Editable = false,
-      Font = UIFont.MonospacedSystemFontOfSize(11, UIFontWeight.Regular),
+      ScrollEnabled = true,
+      Font = UIFont.FromName("Menlo", 11) ?? UIFont.SystemFontOfSize(11),
       BackgroundColor = UIColor.SecondarySystemBackground,
       Layer = { CornerRadius = 12 },
       TextContainerInset = new UIEdgeInsets(10, 10, 10, 10)
     };
-    _logView.HeightAnchor.ConstraintEqualTo(180).Active = true;
-    stack.AddArrangedSubview(_logView);
-
-    scroll.Constraints.AddRange(new[]
-    {
-      scroll.TopAnchor.ConstraintEqualTo(View.SafeAreaLayoutGuide.TopAnchor),
-      scroll.BottomAnchor.ConstraintEqualTo(View.BottomAnchor),
-      scroll.LeadingAnchor.ConstraintEqualTo(View.LeadingAnchor),
-      scroll.TrailingAnchor.ConstraintEqualTo(View.TrailingAnchor)
-    });
-    stack.Constraints.AddRange(new[]
-    {
-      stack.TopAnchor.ConstraintEqualTo(scroll.TopAnchor, 20),
-      stack.BottomAnchor.ConstraintEqualTo(scroll.BottomAnchor, -24),
-      stack.LeadingAnchor.ConstraintEqualTo(scroll.LeadingAnchor, 20),
-      stack.TrailingAnchor.ConstraintEqualTo(scroll.TrailingAnchor, -20),
-      stack.WidthAnchor.ConstraintEqualTo(scroll.WidthAnchor, 1, -40)
-    });
+    _contentView.AddSubview(_logView);
 
     _bridge.Log += AppendLog;
     _bridge.QrCodeReady += ShowQr;
@@ -129,13 +110,50 @@ public sealed class MainViewController : UIViewController
     AppendLog("就绪。填入 QQ 号后点「扫码登录」。");
   }
 
+  // 每次完整重算 frame，确保多次布局调用结果一致。
+  public override void ViewDidLayoutSubviews()
+  {
+    base.ViewDidLayoutSubviews();
+    nfloat width = View.Bounds.Width;
+    nfloat safeTop = View.SafeAreaInsets.Top;
+    nfloat contentWidth = width - 40;
+    nfloat y = 20;
+
+    _scrollView.Frame = new CGRect(0, safeTop, width, View.Bounds.Height - safeTop - View.SafeAreaInsets.Bottom);
+    _titleLabel.Frame = new CGRect(20, y, contentWidth, 40);
+    y += 40 + 14;
+    _statusLabel.Frame = new CGRect(20, y, contentWidth, 24);
+    y += 24 + 14;
+    _qrView.Frame = new CGRect(20, y, contentWidth, 200);
+    _qrView.Hidden = _qrView.Image == null;
+    y += (_qrView.Hidden ? 0 : 200) + 14;
+
+    _uinCard.Frame = new CGRect(20, y, contentWidth, 50);
+    _uinField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
+    y += 50 + 14;
+    _sourceCard.Frame = new CGRect(20, y, contentWidth, 50);
+    _sourceField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
+    y += 50 + 14;
+    _targetCard.Frame = new CGRect(20, y, contentWidth, 50);
+    _targetField.Frame = new CGRect(14, 0, contentWidth - 28, 50);
+    y += 50 + 14;
+    _startButton.Frame = new CGRect(20, y, contentWidth, 50);
+    y += 50 + 14;
+    _sendButton.Frame = new CGRect(20, y, contentWidth, 50);
+    y += 50 + 14;
+    _logView.Frame = new CGRect(20, y, contentWidth, 180);
+    y += 180 + 24;
+
+    _contentView.Frame = new CGRect(0, 0, width, y);
+    _scrollView.ContentSize = new CGSize(width, y);
+  }
+
   static UITextField MakeField(string placeholder) => new()
   {
     Placeholder = placeholder,
     BorderStyle = UITextBorderStyle.None,
     Font = UIFont.SystemFontOfSize(15),
-    KeyboardType = UIKeyboardType.NumberPad,
-    HeightAnchor = { }
+    KeyboardType = UIKeyboardType.NumberPad
   };
 
   static UIView Card(UIView inner)
@@ -145,15 +163,7 @@ public sealed class MainViewController : UIViewController
       BackgroundColor = UIColor.SecondarySystemBackground,
       Layer = { CornerRadius = 14 }
     };
-    inner.TranslatesAutoresizingMaskIntoConstraints = false;
     card.AddSubview(inner);
-    card.HeightAnchor.ConstraintEqualTo(50).Active = true;
-    inner.Constraints.AddRange(new[]
-    {
-      inner.LeadingAnchor.ConstraintEqualTo(card.LeadingAnchor, 14),
-      inner.TrailingAnchor.ConstraintEqualTo(card.TrailingAnchor, -14),
-      inner.CenterYAnchor.ConstraintEqualTo(card.CenterYAnchor)
-    });
     return card;
   }
 
@@ -223,6 +233,7 @@ public sealed class MainViewController : UIViewController
       _qrView.Image = UIImage.LoadFromData(NSData.FromArray(png));
       _qrView.Hidden = false;
       _statusLabel.Text = "请扫码";
+      View.SetNeedsLayout();
     });
   }
 
