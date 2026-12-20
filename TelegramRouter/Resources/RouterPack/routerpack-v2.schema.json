@@ -1,0 +1,556 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:telegram-router:routerpack:schema:2",
+  "title": "RouterPack v2 · Group workflows",
+  "$defs": {
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "daily_runs",
+        "cooldown_seconds"
+      ],
+      "properties": {
+        "daily_runs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "cooldown_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "quiet_hours": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5,
+              "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5,
+              "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+            }
+          }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "keywords",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "keywords": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        }
+      }
+    },
+    "trigger": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "command"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "message",
+                "photo",
+                "reply",
+                "idle"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "at",
+            "weekdays"
+          ],
+          "properties": {
+            "kind": {
+              "const": "daily"
+            },
+            "at": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5,
+              "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "weekdays": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 7
+              }
+            }
+          }
+        }
+      ]
+    },
+    "when": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "none": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "min_chars": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "max_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "media": {
+          "enum": [
+            "text",
+            "image",
+            "any"
+          ]
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_age_seconds",
+        "include_bots",
+        "identities",
+        "quotes",
+        "input_tokens"
+      ],
+      "properties": {
+        "max_age_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 2592000
+        },
+        "include_bots": {
+          "type": "boolean"
+        },
+        "identities": {
+          "enum": [
+            "named",
+            "anonymous"
+          ]
+        },
+        "quotes": {
+          "enum": [
+            "include",
+            "omit"
+          ]
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 64000
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "schema"
+      ],
+      "properties": {
+        "format": {
+          "const": "json"
+        },
+        "schema": {
+          "type": "object",
+          "maxProperties": 8
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "recent",
+        "summary",
+        "images"
+      ],
+      "properties": {
+        "scope": {
+          "enum": [
+            "current",
+            "thread",
+            "group"
+          ]
+        },
+        "recent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "summary": {
+          "type": "boolean"
+        },
+        "images": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "policy": {
+          "$ref": "#/$defs/policy"
+        }
+      }
+    },
+    "step": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "instruction",
+            "stream"
+          ],
+          "properties": {
+            "kind": {
+              "const": "gate"
+            },
+            "instruction": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 600
+            },
+            "stream": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "task",
+            "instruction",
+            "stream",
+            "max_tokens"
+          ],
+          "properties": {
+            "kind": {
+              "const": "ai"
+            },
+            "task": {
+              "enum": [
+                "answer",
+                "summarize",
+                "translate",
+                "rewrite",
+                "extract",
+                "classify",
+                "describe",
+                "custom"
+              ]
+            },
+            "instruction": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1500
+            },
+            "stream": {
+              "const": true
+            },
+            "max_tokens": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 4096
+            },
+            "temperature": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1.5
+            },
+            "result": {
+              "$ref": "#/$defs/result"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "template"
+          ],
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "template": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          }
+        }
+      ]
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "priority",
+        "trigger",
+        "audience",
+        "context",
+        "steps",
+        "output"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "trigger": {
+          "$ref": "#/$defs/trigger"
+        },
+        "when": {
+          "$ref": "#/$defs/when"
+        },
+        "audience": {
+          "enum": [
+            "members",
+            "admins"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "output": {
+          "enum": [
+            "reply",
+            "say"
+          ]
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "enabled",
+    "requires",
+    "timezone",
+    "limits",
+    "workflows"
+  ],
+  "properties": {
+    "format": {
+      "const": "routerpack"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 26,
+      "pattern": "^(0|[1-9][0-9]{0,7})[.](0|[1-9][0-9]{0,7})[.](0|[1-9][0-9]{0,7})$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "enabled": {
+      "const": false
+    },
+    "requires": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "group.events.v1",
+          "group.reply.v1",
+          "group.say.v1",
+          "ai.stream.v1",
+          "ai.gate.v1",
+          "ai.vision.v1",
+          "ai.result.json.v1",
+          "context.policy.v1",
+          "memory.recent.v1",
+          "memory.summary.v1",
+          "knowledge.inline.v1",
+          "timing.proactive.v1"
+        ]
+      }
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_+/-]+$"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "knowledge": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 48,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "workflows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/workflow"
+      }
+    }
+  }
+}

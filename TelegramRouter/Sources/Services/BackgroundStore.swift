@@ -23,6 +23,7 @@ enum BackgroundMode: String, Codable, CaseIterable, Identifiable {
 
 @MainActor
 final class BackgroundStore: ObservableObject {
+  static let shared: BackgroundStore = BackgroundStore()
   @Published var mode: BackgroundMode = .aurora {
     didSet { saveMeta() }
   }

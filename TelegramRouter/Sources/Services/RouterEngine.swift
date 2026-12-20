@@ -73,6 +73,20 @@ final class RouterEngine: ObservableObject {
   // 学到的话题是否直接写入目标表
   var topicAutoBind: Bool = true
   let api: TelegramAPI = TelegramAPI()
+  lazy var workflowLibrary: RouterWorkflowLibrary? = {
+    do {
+      let documents: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let directory: URL = documents.appendingPathComponent("RouterWorkflows", isDirectory: true)
+      let schema: Data = try RouterWorkflowPack.resource("routerpack-v2.schema")
+      return try RouterWorkflowLibrary(directory: directory, schemaData: schema)
+    } catch {
+      logs.add("工作流插件库加载失败；原始文件未覆盖：\(error.localizedDescription)", level: "error")
+      return nil
+    }
+  }()
+  lazy var groupAI: GroupAIService = GroupAIService(api: api, logs: logs, workflowLibrary: workflowLibrary)
+  lazy var routerPack: RouterPackController = RouterPackController(config: configStore, api: api, logs: logs)
+  var botUsername: String = ""
   let classifier: MessageRouter = MessageRouter()
   private var pollTask: Task<Void, Never>?
   private var seen: Set<Int> = []
@@ -132,12 +146,15 @@ final class RouterEngine: ObservableObject {
     lastError = ""
     keepAlive.start()
     startWatchLoop()
+    groupAI.start(config: { [weak self] in self?.configStore.config ?? .empty })
+    routerPack.start()
     logs.add("引擎启动 · 长轮询开始", level: "ok")
     pollTask = Task { [weak self] in await self?.pollLoop() }
     Task { [weak self] in
       guard let self else { return }
       do {
-        _ = try await api.getMe(token: configStore.config.botToken)
+        let me: JSONValue = try await api.getMe(token: configStore.config.botToken)
+        botUsername = me.objectValue?["username"]?.stringValue?.lowercased() ?? ""
         try await api.setMyCommands(token: configStore.config.botToken)
         logs.add("Bot 已连接，命令菜单已同步", level: "ok")
       } catch {
@@ -151,6 +168,12 @@ final class RouterEngine: ObservableObject {
     isRunning = false
     pollTask?.cancel()
     pollTask = nil
+    stopWatchLoop()
+    for task: Task<Void, Never> in albumTasks.values { task.cancel() }
+    albumTasks.removeAll()
+    albumBuffer.removeAll()
+    groupAI.stop()
+    routerPack.stop()
     keepAlive.stop()
     configStore.saveNow()
     logs.add("引擎已停止", level: "warn")
@@ -160,7 +183,7 @@ final class RouterEngine: ObservableObject {
 
   private func pollLoop() async {
     var backoff: Double = 1
-    let allowed: [String] = ["message", "edited_message", "channel_post", "my_chat_member", "chat_member"]
+    let allowed: [String] = ["message", "edited_message", "channel_post", "edited_channel_post", "my_chat_member", "chat_member"]
     while isRunning, !Task.isCancelled {
       let cfg: RouterConfig = configStore.config
       let timeout: Int = lowPowerMode ? 50 : max(10, min(50, cfg.pollingTimeout))
@@ -177,7 +200,8 @@ final class RouterEngine: ObservableObject {
               advance(u.updateId)
               continue
             }
-            await handle(u, config: cfg)
+            try Task.checkCancellation()
+            try await handle(u, config: configStore.config)
             seen.insert(u.updateId)
             advance(u.updateId)
             handled += 1
@@ -205,6 +229,9 @@ final class RouterEngine: ObservableObject {
           backoff = min(backoff * 2, 60)
         }
       } catch {
+        let message: String = error.localizedDescription
+        lastError = message
+        logs.add("轮询错误: \(message) · \(backoff)s 后重试", level: "error")
         try? await Task.sleep(for: .seconds(backoff))
         backoff = min(backoff * 2, 60)
       }
@@ -222,25 +249,45 @@ final class RouterEngine: ObservableObject {
     UserDefaults.standard.set(Array(seen.suffix(2000)), forKey: Self.seenKey)
   }
 
-  private func handle(_ update: TGUpdate, config: RouterConfig) async {
+  private func handle(_ update: TGUpdate, config: RouterConfig) async throws {
     if let m: TGChatMemberUpdated = update.myChatMember ?? update.chatMember {
       await handleMember(m, config: config)
       return
     }
-    guard let msg: TGMessage = update.message ?? update.channelPost ?? update.editedMessage else { return }
+    if let post: TGMessage = update.channelPost {
+      do {
+        try await routerPack.ingest(post)
+      } catch let error as RouterPackRuntimeError {
+        // 非法频道输入已由 runtime 持久化到快照；隔离这个不可重试更新，避免同一 Telegram offset 无限退避。
+        if case .invalid = error {
+          let message: String = error.localizedDescription
+          lastError = message
+          logs.add("频道更新已隔离（未投递，update_id 可继续确认）: \(message)", level: "error")
+          return
+        }
+        throw error
+      }
+      return
+    }
+    guard update.editedChannelPost == nil,
+          let msg: TGMessage = update.message ?? update.editedMessage else { return }
 
-    // 目标群内的消息只用于发现话题与绑定命令，绝不作为转发输入，避免自循环
     if msg.chat.type != "private" {
+      guard ["group", "supergroup"].contains(msg.chat.type) else { return }
       await learnFromChatMessage(msg, config: config)
-      if let text: String = msg.text, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
-        await handleCommand(text, msg: msg, config: config)
+      guard msg.from?.isBot != true else { return }
+      let commandText: String = msg.contentText.trimmingCharacters(in: .whitespacesAndNewlines)
+      if commandText.hasPrefix("/") {
+        await handleCommand(commandText, msg: msg, config: config)
+      } else if update.editedMessage == nil {
+        try await groupAI.receive(msg, config: config)
       }
       return
     }
 
     guard let from: TGUser = msg.from, isOwner(from.id, config: config) else {
       if let text: String = msg.text, text.hasPrefix("/start") {
-        await handleCommand(text, msg: msg, config: config)
+        await reply("全局私聊管理仅限已配置的 Owner。你的用户 ID：\(msg.from?.id ?? 0)。\n群内使用请由管理员发送 /band 绑定。", to: msg, config: config)
       }
       return
     }

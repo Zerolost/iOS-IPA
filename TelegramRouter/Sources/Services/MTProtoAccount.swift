@@ -195,6 +195,36 @@ final class MTProtoAccount: ObservableObject {
     ])
   }
 
+  // 论坛话题列表：TDLib getForumTopics，Bot API 没有对应能力
+  func forumTopics(chatId: Int64, limit: Int = 100) async -> [(id: Int64, name: String)] {
+    guard let client, isReady else { return [] }
+    var out: [(Int64, String)] = []
+    var offset: Int64 = 0
+    for _ in 0..<5 {
+      let request: [String: JSONValue] = [
+        "@type": .string("getForumTopics"),
+        "chat_id": .int(chatId),
+        "query": .string(""),
+        "offset_date": .int(0),
+        "offset_message_id": .int(0),
+        "offset_message_thread_id": .int(offset),
+        "limit": .int(Int64(limit))
+      ]
+      guard let resp: JSONValue = await client.call(request),
+            let topics: [JSONValue] = resp.objectValue?["topics"]?.objectValue?["topics"]?.arrayValue else { break }
+      if topics.isEmpty { break }
+      for topic in topics {
+        guard let info: [String: JSONValue] = topic.objectValue?["info"]?.objectValue else { continue }
+        let tid: Int64 = info["message_thread_id"]?.intValue ?? 0
+        let name: String = info["name"]?.stringValue ?? ""
+        if tid > 0, !name.isEmpty { out.append((tid, name)) }
+        offset = max(offset, tid)
+      }
+      if topics.count < limit { break }
+    }
+    return out
+  }
+
   func logout() {
     client?.send(["@type": .string("logOut")])
     stage = .idle

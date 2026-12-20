@@ -1,0 +1,721 @@
+{
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "routerpack"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "sources.website_cards.v1",
+          "sources.telegram_channels.v1",
+          "delivery.durable_outbox.v1",
+          "timing.cn_workday_quiet.v1"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+              },
+              "git_blob_sha": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^[0-9a-f]{40}$"
+              }
+            },
+            "required": [
+              "path",
+              "git_blob_sha"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "bindings": {
+      "type": "object",
+      "minProperties": 2,
+      "maxProperties": 32,
+      "patternProperties": {
+        "^[a-z][a-z0-9_-]{0,63}$": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "telegram_bot"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "legacy_store_key_hint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                },
+                "environment_key_hint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                }
+              },
+              "required": [
+                "kind",
+                "required"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "telegram_chat"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "legacy_store_key_hint": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                }
+              },
+              "required": [
+                "kind",
+                "required"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "telegram_channel_set"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "minimum": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                }
+              },
+              "required": [
+                "kind",
+                "required",
+                "minimum"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "kind": {
+                "const": "website_cards"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^https://[^#]+$",
+                "format": "uri"
+              },
+              "extract": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "json_array_literal"
+                  },
+                  "prefix": {
+                    "const": "const cards="
+                  }
+                },
+                "required": [
+                  "kind",
+                  "prefix"
+                ],
+                "additionalProperties": false
+              },
+              "fields": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "const": "id"
+                  },
+                  "title": {
+                    "const": "title"
+                  },
+                  "url": {
+                    "const": "url"
+                  },
+                  "source": {
+                    "const": "source"
+                  },
+                  "tags": {
+                    "const": "tags"
+                  },
+                  "timestamp": {
+                    "const": [
+                      "created_at",
+                      "fetched_at"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "url",
+                  "source",
+                  "tags",
+                  "timestamp"
+                ],
+                "additionalProperties": false
+              },
+              "source_group": {
+                "const": "before_first_underscore"
+              },
+              "required_fields": {
+                "const": [
+                  "id",
+                  "url"
+                ]
+              },
+              "schedule": {
+                "type": "object",
+                "properties": {
+                  "cron": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20,
+                    "pattern": "^(?:[0-9]|[1-5][0-9]) \\* \\* \\* \\*$"
+                  },
+                  "timezone": {
+                    "const": "Asia/Shanghai"
+                  }
+                },
+                "required": [
+                  "cron",
+                  "timezone"
+                ],
+                "additionalProperties": false
+              },
+              "first_run": {
+                "const": "baseline_only"
+              },
+              "seen_limit": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 10000
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "url",
+              "extract",
+              "fields",
+              "source_group",
+              "required_fields",
+              "schedule",
+              "first_run",
+              "seen_limit"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "kind": {
+                "const": "telegram_channels"
+              },
+              "binding": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "updates": {
+                "const": [
+                  "channel_post",
+                  "edited_channel_post"
+                ]
+              },
+              "edits": {
+                "const": "ignore"
+              },
+              "history": {
+                "const": "none"
+              },
+              "content": {
+                "const": "native_copy"
+              },
+              "albums": {
+                "const": "preserve"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "binding",
+              "updates",
+              "edits",
+              "history",
+              "content",
+              "albums"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "bot_binding": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "target_bindings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "skip_origin_chat": {
+          "const": true
+        },
+        "ignore_recorded_outgoing": {
+          "const": true
+        },
+        "filter": {
+          "type": "object",
+          "properties": {
+            "source_any": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "minItems": 0,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "tag_any": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "minItems": 0,
+              "maxItems": 100,
+              "uniqueItems": true
+            },
+            "keyword_any": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "minItems": 0,
+              "maxItems": 100,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "source_any",
+            "tag_any",
+            "keyword_any"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "bot_binding",
+        "target_bindings",
+        "skip_origin_chat",
+        "ignore_recorded_outgoing",
+        "filter"
+      ],
+      "additionalProperties": false
+    },
+    "message": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "card_template": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "title_max_utf16": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "max_utf16": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 4096
+        },
+        "continuation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "parse_mode": {
+          "const": "plain"
+        },
+        "web_preview": {
+          "type": "boolean"
+        },
+        "headers": {
+          "type": "object",
+          "properties": {
+            "new": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "merged": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "morning": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "catchup": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "new",
+            "merged",
+            "morning",
+            "catchup"
+          ],
+          "additionalProperties": false
+        },
+        "archive_footer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "archive_footer_requires_ack": {
+          "const": true
+        }
+      },
+      "required": [
+        "title",
+        "card_template",
+        "title_max_utf16",
+        "max_utf16",
+        "continuation",
+        "parse_mode",
+        "web_preview",
+        "headers",
+        "archive_footer",
+        "archive_footer_requires_ack"
+      ],
+      "additionalProperties": false
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "timezone": {
+          "const": "Asia/Shanghai"
+        },
+        "quiet_calendar": {
+          "const": "cn_workdays"
+        },
+        "quiet_from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5,
+          "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "quiet_to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5,
+          "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "flush_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5,
+          "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "merge_pending_on_new": {
+          "type": "boolean"
+        },
+        "catchup_after_flush": {
+          "type": "boolean"
+        },
+        "applies_to": {
+          "const": "all_sources"
+        },
+        "pending_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "overflow": {
+          "const": "pause_ingress"
+        },
+        "calendar": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "const": "holiday-cn"
+            },
+            "fallbacks": {
+              "const": [
+                "jsdelivr",
+                "jiejiariapi"
+              ]
+            },
+            "ttl_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366
+            },
+            "unavailable": {
+              "const": "weekdays"
+            }
+          },
+          "required": [
+            "provider",
+            "fallbacks",
+            "ttl_days",
+            "unavailable"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "timezone",
+        "quiet_calendar",
+        "quiet_from",
+        "quiet_to",
+        "flush_at",
+        "merge_pending_on_new",
+        "catchup_after_flush",
+        "applies_to",
+        "pending_limit",
+        "overflow",
+        "calendar"
+      ],
+      "additionalProperties": false
+    },
+    "delivery": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 132,
+          "pattern": "^routerpack\\.[a-z0-9_.-]{1,120}$"
+        },
+        "identity": {
+          "const": "event_target_part"
+        },
+        "success": {
+          "const": "telegram_ok"
+        },
+        "retry_max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "retry_after": {
+          "const": "respect"
+        },
+        "ambiguous_result": {
+          "const": "pause_for_review"
+        },
+        "protected_content": {
+          "const": "fail_without_fallback"
+        },
+        "publisher_conflict": {
+          "const": "require_cutover"
+        }
+      },
+      "required": [
+        "namespace",
+        "identity",
+        "success",
+        "retry_max_attempts",
+        "retry_after",
+        "ambiguous_result",
+        "protected_content",
+        "publisher_conflict"
+      ],
+      "additionalProperties": false
+    },
+    "migration": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "const": "forwarding_only"
+        },
+        "archive_owner": {
+          "const": "surge"
+        },
+        "seen_key_hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "pending_key_hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        },
+        "snapshot_key_hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "scope",
+        "archive_owner",
+        "seen_key_hint",
+        "pending_key_hint",
+        "snapshot_key_hint"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "format",
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "enabled",
+    "requires",
+    "provenance",
+    "bindings",
+    "sources",
+    "routing",
+    "message",
+    "timing",
+    "delivery",
+    "migration"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:telegram-router:routerpack:schema:1",
+  "title": "RouterPack v1"
+}

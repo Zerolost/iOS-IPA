@@ -1,0 +1,140 @@
+{
+  "format": "routerpack",
+  "schema_version": 2,
+  "id": "group-faq",
+  "name": "群内问答",
+  "version": "1.0.0",
+  "description": "群规走固定模板，关键词问答按需检索内置资料。可直接改成自己的群知识库。",
+  "enabled": false,
+  "requires": [
+    "ai.gate.v1",
+    "ai.stream.v1",
+    "group.events.v1",
+    "group.reply.v1",
+    "knowledge.inline.v1"
+  ],
+  "timezone": "Asia/Shanghai",
+  "limits": {
+    "daily_runs": 50,
+    "cooldown_seconds": 3
+  },
+  "knowledge": [
+    {
+      "id": "bind",
+      "keywords": [
+        "绑定",
+        "管理员"
+      ],
+      "text": "由本群可核验管理员或 Bot Owner 在群中发送 /band。"
+    },
+    {
+      "id": "ask",
+      "keywords": [
+        "提问",
+        "使用"
+      ],
+      "text": "群绑定后，成员可用 /ask 加问题。"
+    },
+    {
+      "id": "off",
+      "keywords": [
+        "停用",
+        "关闭"
+      ],
+      "text": "管理员使用 /ai off 暂停本群生成与主动发言。"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "rules",
+      "name": "群规",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "rules"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "text",
+          "template": "欢迎来到 {group}。请尊重他人，避免刷屏，不要公开个人隐私。"
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "faq",
+      "name": "常见问题",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "faq"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "answer",
+          "instruction": "只根据本次命中的资料回答，标注条目编号。资料不足时说明未找到。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "auto",
+      "name": "自动解答",
+      "priority": 30,
+      "trigger": {
+        "kind": "message"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "when": {
+        "any": [
+          "如何绑定",
+          "怎么提问",
+          "如何停用"
+        ],
+        "none": [
+          "不用回复"
+        ]
+      },
+      "steps": [
+        {
+          "kind": "gate",
+          "instruction": "用户正在询问内置资料能回答的使用问题时通过。",
+          "stream": true
+        },
+        {
+          "kind": "ai",
+          "task": "answer",
+          "instruction": "根据匹配资料给出两句操作建议。",
+          "stream": true,
+          "max_tokens": 240,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    }
+  ]
+}

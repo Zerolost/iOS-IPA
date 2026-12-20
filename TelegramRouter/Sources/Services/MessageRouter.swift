@@ -11,9 +11,21 @@ struct MessageRouter {
   func localMatch(text: String, destinations: [Destination], rules: [Rule]) -> Match? {
     let lower: String = text.lowercased()
     var best: Match?
+    var enabledByID: [String: Int] = [:]
+    if !rules.isEmpty {
+      enabledByID.reserveCapacity(destinations.count)
+      for index: Int in destinations.indices where destinations[index].enabled {
+        let id: String = destinations[index].id
+        if enabledByID[id] == nil { enabledByID[id] = index }
+      }
+    }
 
     for rule: Rule in rules where rule.enabled {
-      guard let dest: Destination = destinations.first(where: { $0.id == rule.destinationId && $0.enabled }) else { continue }
+      guard let index: Int = enabledByID[rule.destinationId] else { continue }
+      if let best: Match = best {
+        let upperScore: Double = 1000 + Double(rule.priority) * 10 + Double(rule.pattern.utf8.count) / 100
+        if upperScore <= best.score { continue }
+      }
       let hit: Bool
       if rule.isRegex {
         hit = (try? NSRegularExpression(pattern: rule.pattern, options: [.caseInsensitive]))
@@ -23,33 +35,51 @@ struct MessageRouter {
       }
       guard hit else { continue }
       let score: Double = 1000 + Double(rule.priority) * 10 + Double(rule.pattern.count) / 100
-      if best == nil || score > best!.score {
-        best = Match(destination: dest, score: score, reason: "规则「\(rule.name)」命中", source: "规则")
-      }
+      best = Match(destination: destinations[index], score: score, reason: "规则「\(rule.name)」命中", source: "规则")
     }
     if best != nil { return best }
 
+    let hash: Bool = lower.utf8.contains(UInt8(ascii: "#"))
+    let at: Bool = lower.utf8.contains(UInt8(ascii: "@"))
+    let bracket: Bool = lower.utf8.contains(UInt8(ascii: "["))
     for dest: Destination in destinations where dest.enabled {
       var score: Double = 0
       var hits: [String] = []
       for alias: String in dest.aliases where !alias.isEmpty {
         if lower.contains(alias.lowercased()) {
           score += 60
-          hits.append(alias)
+          if hits.count < 4 { hits.append(alias) }
         }
       }
-      for kw: String in dest.keywords where !kw.isEmpty {
-        if lower.contains(kw.lowercased()) {
+      for keyword: String in dest.keywords where !keyword.isEmpty {
+        if lower.contains(keyword.lowercased()) {
           score += 20
-          hits.append(kw)
+          if hits.count < 4 { hits.append(keyword) }
         }
       }
-      // 显式前缀 #目标 / @目标 / [目标]
-      for tag: String in ["#\(dest.name)", "@\(dest.name)", "[\(dest.name)]"] {
-        if lower.contains(tag.lowercased()) { score += 200; hits.append(tag) }
+      if hash {
+        let tag: String = "#\(dest.name)"
+        if lower.contains(tag.lowercased()) {
+          score += 200
+          if hits.count < 4 { hits.append(tag) }
+        }
+      }
+      if at {
+        let tag: String = "@\(dest.name)"
+        if lower.contains(tag.lowercased()) {
+          score += 200
+          if hits.count < 4 { hits.append(tag) }
+        }
+      }
+      if bracket {
+        let tag: String = "[\(dest.name)]"
+        if lower.contains(tag.lowercased()) {
+          score += 200
+          if hits.count < 4 { hits.append(tag) }
+        }
       }
       if score > 0, best == nil || score > best!.score {
-        best = Match(destination: dest, score: score, reason: "关键词命中: \(hits.prefix(4).joined(separator: "、"))", source: "关键词")
+        best = Match(destination: dest, score: score, reason: "关键词命中: \(hits.joined(separator: "、"))", source: "关键词")
       }
     }
     return best

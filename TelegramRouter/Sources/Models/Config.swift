@@ -368,6 +368,7 @@ struct PendingSend: Identifiable, Codable, Sendable {
   var id: String = UUID().uuidString
   var fromChatId: Int64
   var fromMessageId: Int
+  var fromMessageIds: [Int] = []
   var preview: String
   var destinationId: String
   var reason: String

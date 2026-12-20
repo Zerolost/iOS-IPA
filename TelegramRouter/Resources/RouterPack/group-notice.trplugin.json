@@ -1,0 +1,70 @@
+{
+  "format": "routerpack",
+  "schema_version": 2,
+  "id": "group-notice",
+  "name": "本地小工具",
+  "version": "1.0.0",
+  "description": "无需模型。成员获取帮助，管理员发布本群公告。",
+  "enabled": false,
+  "requires": [
+    "group.events.v1",
+    "group.reply.v1"
+  ],
+  "timezone": "Asia/Shanghai",
+  "limits": {
+    "daily_runs": 50,
+    "cooldown_seconds": 3
+  },
+  "workflows": [
+    {
+      "id": "guide",
+      "name": "使用指引",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "guide"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "text",
+          "template": "{sender}，可以使用 /plugins 查看本群开放的命令。"
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "announce",
+      "name": "管理员公告",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "announce"
+      },
+      "audience": "admins",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "when": {
+        "min_chars": 1,
+        "max_chars": 1600
+      },
+      "steps": [
+        {
+          "kind": "text",
+          "template": "【{group} · {date}】\n{text}"
+        }
+      ],
+      "output": "reply"
+    }
+  ]
+}

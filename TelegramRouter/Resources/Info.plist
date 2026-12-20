@@ -67,10 +67,18 @@
   <true/>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>本地 MCP 服务需要接收同一 Wi-Fi / Tailscale 内客户端的连接</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_mcp._tcp</string>
+  </array>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>
     <false/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
   </dict>
 </dict>
 </plist>

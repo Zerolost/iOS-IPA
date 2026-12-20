@@ -1,0 +1,161 @@
+{
+  "format": "routerpack",
+  "schema_version": 1,
+  "id": "ai-welfare",
+  "name": "AI 福利日报",
+  "version": "1.0.0",
+  "enabled": false,
+  "requires": [
+    "sources.website_cards.v1",
+    "sources.telegram_channels.v1",
+    "delivery.durable_outbox.v1",
+    "timing.cn_workday_quiet.v1"
+  ],
+  "provenance": {
+    "repository": "Zerolost/Script-Emm-",
+    "commit": "5a364998b53d2faa4831a22389937a990a4b3270",
+    "files": [
+      {
+        "path": "ai-welfare/aw_sync.js",
+        "git_blob_sha": "b7875b33036b83f576a553a60bf2f8f8c555f7f2"
+      },
+      {
+        "path": "ai-welfare/aw_flush.js",
+        "git_blob_sha": "f7acd8b1adb35183b8b88dccab358e9d71a45b9a"
+      }
+    ]
+  },
+  "bindings": {
+    "bot": {
+      "kind": "telegram_bot",
+      "required": true,
+      "legacy_store_key_hint": "aw_tg_token_v1",
+      "environment_key_hint": "TG2_BOT_TOKEN"
+    },
+    "primary_chat": {
+      "kind": "telegram_chat",
+      "required": false,
+      "legacy_store_key_hint": "aw_tg_chat_v1"
+    },
+    "channels": {
+      "kind": "telegram_channel_set",
+      "required": true,
+      "minimum": 1
+    }
+  },
+  "sources": [
+    {
+      "id": "website",
+      "kind": "website_cards",
+      "url": "https://xiaopeng66.github.io/ai-welfare-daily/",
+      "extract": {
+        "kind": "json_array_literal",
+        "prefix": "const cards="
+      },
+      "fields": {
+        "id": "id",
+        "title": "title",
+        "url": "url",
+        "source": "source",
+        "tags": "tags",
+        "timestamp": [
+          "created_at",
+          "fetched_at"
+        ]
+      },
+      "source_group": "before_first_underscore",
+      "required_fields": [
+        "id",
+        "url"
+      ],
+      "schedule": {
+        "cron": "5 * * * *",
+        "timezone": "Asia/Shanghai"
+      },
+      "first_run": "baseline_only",
+      "seen_limit": 4000
+    },
+    {
+      "id": "channel",
+      "kind": "telegram_channels",
+      "binding": "channels",
+      "updates": [
+        "channel_post",
+        "edited_channel_post"
+      ],
+      "edits": "ignore",
+      "history": "none",
+      "content": "native_copy",
+      "albums": "preserve"
+    }
+  ],
+  "routing": {
+    "bot_binding": "bot",
+    "target_bindings": [
+      "primary_chat",
+      "channels"
+    ],
+    "skip_origin_chat": true,
+    "ignore_recorded_outgoing": true,
+    "filter": {
+      "source_any": [],
+      "tag_any": [],
+      "keyword_any": []
+    }
+  },
+  "message": {
+    "title": "AI 福利日报",
+    "card_template": "\n· [{source}] {title}\n  {url}",
+    "title_max_utf16": 60,
+    "max_utf16": 3500,
+    "continuation": "（续）",
+    "parse_mode": "plain",
+    "web_preview": false,
+    "headers": {
+      "new": "🆕 AI 福利日报 新增 {count} 条（{date}）",
+      "merged": "☀️ AI 福利日报 汇总 {count} 条（{weekday} {date}）",
+      "morning": "☀️ AI 福利日报 早间汇总 {count} 条（{date} 工作日 00:00–06:00 累计）",
+      "catchup": "☀️ AI 福利日报 早间汇总 {count} 条（{weekday} {date} 补发）"
+    },
+    "archive_footer": "存档：ai-welfare/",
+    "archive_footer_requires_ack": true
+  },
+  "timing": {
+    "timezone": "Asia/Shanghai",
+    "quiet_calendar": "cn_workdays",
+    "quiet_from": "00:00",
+    "quiet_to": "06:00",
+    "flush_at": "06:30",
+    "merge_pending_on_new": true,
+    "catchup_after_flush": true,
+    "applies_to": "all_sources",
+    "pending_limit": 200,
+    "overflow": "pause_ingress",
+    "calendar": {
+      "provider": "holiday-cn",
+      "fallbacks": [
+        "jsdelivr",
+        "jiejiariapi"
+      ],
+      "ttl_days": 30,
+      "unavailable": "weekdays"
+    }
+  },
+  "delivery": {
+    "namespace": "routerpack.ai-welfare.v1",
+    "identity": "event_target_part",
+    "success": "telegram_ok",
+    "retry_max_attempts": 3,
+    "retry_after": "respect",
+    "ambiguous_result": "pause_for_review",
+    "protected_content": "fail_without_fallback",
+    "publisher_conflict": "require_cutover"
+  },
+  "migration": {
+    "scope": "forwarding_only",
+    "archive_owner": "surge",
+    "seen_key_hint": "aw_seen_v1",
+    "pending_key_hint": "aw_pending_v1",
+    "snapshot_key_hint": "aw_cards_v1"
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "format": "routerpack",
+  "schema_version": 2,
+  "id": "group-digest",
+  "name": "群聊简报",
+  "version": "1.0.0",
+  "description": "工作日傍晚整理进展，空闲时按需追问。需管理员开启主动发言。",
+  "enabled": false,
+  "requires": [
+    "ai.gate.v1",
+    "ai.stream.v1",
+    "group.events.v1",
+    "group.say.v1",
+    "memory.recent.v1",
+    "memory.summary.v1",
+    "timing.proactive.v1"
+  ],
+  "timezone": "Asia/Shanghai",
+  "limits": {
+    "daily_runs": 12,
+    "cooldown_seconds": 120,
+    "quiet_hours": {
+      "from": "23:00",
+      "to": "08:00"
+    }
+  },
+  "workflows": [
+    {
+      "id": "evening",
+      "name": "工作日群报",
+      "priority": 90,
+      "trigger": {
+        "kind": "daily",
+        "at": "18:30",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "audience": "members",
+      "context": {
+        "scope": "group",
+        "recent": 40,
+        "summary": true,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "gate",
+          "instruction": "仅当今天有可核实的工作进展或待办时通过。",
+          "stream": true
+        },
+        {
+          "kind": "ai",
+          "task": "summarize",
+          "instruction": "根据时间只总结本地日期当天的进展与待办。标注可见范围，切勿称为全量记录。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "say"
+    },
+    {
+      "id": "follow",
+      "name": "空闲追问",
+      "priority": 20,
+      "trigger": {
+        "kind": "idle"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "group",
+        "recent": 40,
+        "summary": true,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "gate",
+          "instruction": "只在最近有尚未回答的明确问题、且 Bot 没有追问过时通过。",
+          "stream": true
+        },
+        {
+          "kind": "ai",
+          "task": "answer",
+          "instruction": "针对最近一个没有解决的问题，给一句建议或追问。",
+          "stream": true,
+          "max_tokens": 180,
+          "temperature": 0.3
+        }
+      ],
+      "output": "say"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import UIKit
 struct MTProtoSettingsView: View {
   @EnvironmentObject private var config: ConfigStore
   @EnvironmentObject private var account: MTProtoAccount
+  @State private var edits: FieldEdits = FieldEdits()
   @State private var phone: String = ""
   @State private var code: String = ""
   @State private var password: String = ""
@@ -21,9 +22,10 @@ struct MTProtoSettingsView: View {
           Toggle("启用个人账号", isOn: $config.config.mtproto.enabled)
             .onChange(of: config.config.mtproto.enabled) { _, on in
               Haptics.tap()
+              edits.flush()
               if on { account.start(config.config.mtproto) } else { account.stop() }
             }
-          HStack(spacing: 8) {
+          RouterFlow {
             StatusPill(title: statusText, color: statusColor)
             if !account.connection.isEmpty { StatusPill(title: account.connection, color: .blue) }
           }
@@ -31,7 +33,7 @@ struct MTProtoSettingsView: View {
             Text("账号：\(account.me)").font(.caption)
           }
           if !account.lastError.isEmpty {
-            Text(account.lastError).font(.caption2).foregroundStyle(.red)
+            Text(account.lastError).font(.footnote).foregroundStyle(.red).routerFeedback(account.lastError)
           }
         }
 
@@ -39,8 +41,8 @@ struct MTProtoSettingsView: View {
           SectionHeader(title: "API 凭据", systemImage: "key.horizontal")
           Text("到 my.telegram.org 申请：App title 随意，**Platform 选 Other**（不要选 iOS / Web / Bot）。")
             .font(.caption2).foregroundStyle(.orange)
-          LabeledField(title: "api_id", text: $config.config.mtproto.apiId, placeholder: "12345678", keyboard: .numberPad)
-          LabeledField(title: "api_hash", text: $config.config.mtproto.apiHash, placeholder: "32 位十六进制", secure: true)
+          LabeledField(title: "api_id", text: $config.config.mtproto.apiId, placeholder: "12345678", keyboard: .numberPad, edits: edits)
+          LabeledField(title: "api_hash", text: $config.config.mtproto.apiHash, placeholder: "32 位十六进制", secure: true, edits: edits)
           Text("凭据保存在 Keychain；数据库用随机密钥加密。")
             .font(.caption2).foregroundStyle(.secondary)
         }
@@ -49,6 +51,7 @@ struct MTProtoSettingsView: View {
           SectionHeader(title: "登录", systemImage: "phone.badge.checkmark")
           LabeledField(title: "手机号（带国家码）", text: $phone, placeholder: "+8613800000000", keyboard: .phonePad)
           Button("发送验证码 / 登录") {
+            edits.flush()
             Haptics.tap()
             config.saveNow()
             account.start(config.config.mtproto)
@@ -77,7 +80,7 @@ struct MTProtoSettingsView: View {
             }.buttonStyle(.glass)
           }
           if !account.codeHint.isEmpty {
-            Text(account.codeHint).font(.caption).foregroundStyle(.secondary)
+            Text(account.codeHint).font(.caption).foregroundStyle(.secondary).routerFeedback(account.codeHint)
           }
         }
 
@@ -92,15 +95,16 @@ struct MTProtoSettingsView: View {
             Text("MTProto").tag("mtproto")
           }
           .pickerStyle(.segmented)
-          LabeledField(title: "服务器", text: $config.config.mtproto.proxyServer, placeholder: "127.0.0.1")
+          LabeledField(title: "服务器", text: $config.config.mtproto.proxyServer, placeholder: "127.0.0.1", edits: edits)
           LabeledField(title: "端口", text: Binding(
             get: { String(config.config.mtproto.proxyPort) },
             set: { config.config.mtproto.proxyPort = Int($0.filter(\.isNumber)) ?? config.config.mtproto.proxyPort }
-          ), keyboard: .numberPad)
+          ), keyboard: .numberPad, edits: edits)
           if config.config.mtproto.proxyType == "mtproto" {
-            LabeledField(title: "Secret", text: $config.config.mtproto.proxySecret, secure: true)
+            LabeledField(title: "Secret", text: $config.config.mtproto.proxySecret, secure: true, edits: edits)
           }
           Button("保存并重连") {
+            edits.flush()
             Haptics.success()
             config.saveNow()
             account.stop()
@@ -110,9 +114,11 @@ struct MTProtoSettingsView: View {
       }
       .padding(16)
     }
-    .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+    .routerBackdrop()
+    .scrollDismissesKeyboard(.interactively)
     .navigationTitle("个人账号")
+    .navigationBarTitleDisplayMode(.inline)
+    .navigationSubtitle(statusText)
   }
 
   private var statusText: String {
@@ -142,6 +148,7 @@ struct MTProtoSettingsView: View {
 struct PacingSettingsView: View {
   @EnvironmentObject private var config: ConfigStore
   @State private var snap: AdaptiveSendGate.Snapshot?
+  @ScaledMetric(relativeTo: .body) private var hourWidth: CGFloat = 44
 
   var body: some View {
     ScrollView {
@@ -151,7 +158,7 @@ struct PacingSettingsView: View {
           Text("不是固定限流：每发一条都会根据结果动态收敛。受限自动加倍等待，连续失败自动降速，成功缓慢恢复。")
             .font(.caption).foregroundStyle(.secondary)
           if let s = snap {
-            HStack(spacing: 8) {
+            RouterFlow {
               StatusPill(title: "速率 \(Int(s.speedFactor * 100))%", color: s.speedFactor > 0.7 ? .green : (s.speedFactor > 0.4 ? .orange : .red))
               StatusPill(title: String(format: "条数 %.1f", s.countTokens), color: .blue)
               StatusPill(title: String(format: "字节 %.0fMB", s.byteTokens / 1024 / 1024), color: .blue)
@@ -165,67 +172,89 @@ struct PacingSettingsView: View {
         ListRowCard {
           SectionHeader(title: "配额", systemImage: "gauge.with.dots.needle.33percent")
           Stepper("每分钟条数 \(config.config.pacing.countPerMinute)", value: $config.config.pacing.countPerMinute, in: 1...60)
+            .routerFeedback(config.config.pacing.countPerMinute, numeric: true)
           Stepper("每分钟字节 \(config.config.pacing.bytesPerMinute / 1024 / 1024)MB",
                   value: Binding(
                     get: { config.config.pacing.bytesPerMinute / 1024 / 1024 },
                     set: { config.config.pacing.bytesPerMinute = $0 * 1024 * 1024 }),
                   in: 1...500)
-          HStack {
+            .routerFeedback(config.config.pacing.bytesPerMinute, numeric: true)
+          VStack(alignment: .leading, spacing: 5) {
             Text("抖动 \(String(format: "%.1f-%.1fs", config.config.pacing.jitterMin, config.config.pacing.jitterMax))").font(.caption)
+              .routerFeedback(config.config.pacing.jitterMax, numeric: true)
             Slider(value: $config.config.pacing.jitterMax, in: 0...10, step: 0.2)
+              .accessibilityLabel("最大抖动")
           }
           Stepper("失败降速阈值 \(config.config.pacing.degradeAfterFailures)", value: $config.config.pacing.degradeAfterFailures, in: 1...10)
-          HStack {
+            .routerFeedback(config.config.pacing.degradeAfterFailures, numeric: true)
+          VStack(alignment: .leading, spacing: 5) {
             Text("降速系数 \(String(format: "%.2f", config.config.pacing.degradeFactor))").font(.caption)
+              .routerFeedback(config.config.pacing.degradeFactor, numeric: true)
             Slider(value: $config.config.pacing.degradeFactor, in: 0.1...1, step: 0.05)
+              .accessibilityLabel("降速系数")
           }
           Stepper("FLOOD 退避上限 \(Int(config.config.pacing.floodBackoffCap / 60)) 分钟",
                   value: Binding(
                     get: { Int(config.config.pacing.floodBackoffCap / 60) },
                     set: { config.config.pacing.floodBackoffCap = Double($0 * 60) }),
                   in: 5...180, step: 5)
-          Button("应用设置") {
-            Haptics.success()
-            config.saveNow()
-            Task { await AdaptiveSendGate.shared.update(config.config.pacing) }
-          }.buttonStyle(.glassProminent)
+            .routerFeedback(config.config.pacing.floodBackoffCap, numeric: true)
+          Button("应用设置", action: apply)
+            .buttonStyle(.glassProminent).controlSize(.large)
         }
 
         ListRowCard {
           SectionHeader(title: "静默时段", systemImage: "moon.zzz")
           Text("选中小时会把发送速率压到 1/3，减少 24 小时在线搬运的特征。")
             .font(.caption2).foregroundStyle(.secondary)
-          LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: max(44, hourWidth)), spacing: 8)], spacing: 8) {
             ForEach(0..<24, id: \.self) { h in
               let on: Bool = config.config.pacing.quietHours.contains(h)
-              Button("\(h)") {
+              Button {
                 Haptics.tap()
                 if on {
                   config.config.pacing.quietHours.removeAll { $0 == h }
                 } else {
                   config.config.pacing.quietHours.append(h)
                 }
+              } label: {
+                Text("\(h)").font(.body.monospacedDigit().weight(on ? .bold : .regular))
+                  .frame(maxWidth: .infinity, minHeight: 44)
+                  .background((on ? Color.indigo : Color.primary).opacity(on ? 0.28 : 0.05), in: .rect(cornerRadius: 10))
+                  .overlay {
+                    if on { RoundedRectangle(cornerRadius: 10).strokeBorder(.indigo, lineWidth: 1.5) }
+                  }
+                  .contentShape(Rectangle())
               }
-              .font(.caption2)
-              .frame(maxWidth: .infinity, minHeight: 30)
-              .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(on ? Color.indigo.opacity(0.42) : Color.white.opacity(0.05))
-              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("\(h) 点")
+              .accessibilityAddTraits(on ? .isSelected : [])
+              .routerFeedback(on)
             }
           }
         }
       }
       .padding(16)
     }
-    .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+    .routerBackdrop()
     .navigationTitle("发送节奏")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("应用设置", systemImage: "checkmark", action: apply)
+      }
+    }
     .task {
       while !Task.isCancelled {
         snap = await AdaptiveSendGate.shared.snapshot()
         try? await Task.sleep(for: .seconds(3))
       }
     }
+  }
+
+  private func apply() {
+    Haptics.success()
+    config.saveNow()
+    Task { await AdaptiveSendGate.shared.update(config.config.pacing) }
   }
 }

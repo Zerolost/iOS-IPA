@@ -1,20 +1,25 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 actor TelegramAPI {
   private let session: URLSession
   private let decoder: JSONDecoder = JSONDecoder()
   private let encoder: JSONEncoder = JSONEncoder()
 
-  init() {
+  init(session injected: URLSession? = nil) {
     let cfg: URLSessionConfiguration = .default
+    #if !os(Linux)
     cfg.waitsForConnectivity = true
+    #endif
     cfg.timeoutIntervalForRequest = 75
     cfg.timeoutIntervalForResource = 120
     cfg.allowsCellularAccess = true
     cfg.httpMaximumConnectionsPerHost = 2
     cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     cfg.urlCache = nil
-    session = URLSession(configuration: cfg)
+    session = injected ?? URLSession(configuration: cfg)
   }
 
   struct Envelope: Decodable {
@@ -75,9 +80,25 @@ actor TelegramAPI {
       ("allowed_updates", .array(allowed.map { .string($0) }))
     ])
     let result: JSONValue = try await call("getUpdates", params, token: token, readTimeout: Double(timeout) + 20)
-    guard let arr: [JSONValue] = result.arrayValue else { return [] }
-    let data: Data = (try? encoder.encode(JSONValue.array(arr))) ?? Data()
-    return (try? decoder.decode([TGUpdate].self, from: data)) ?? []
+    guard let arr: [JSONValue] = result.arrayValue else {
+      throw TGError(code: -2, descriptionText: "getUpdates 响应的 result 不是数组，未确认任何更新。", retryAfter: nil, migrateToChatId: nil)
+    }
+    var updates: [TGUpdate] = []
+    updates.reserveCapacity(arr.count)
+    for (index, value) in arr.enumerated() {
+      do {
+        let data: Data = try encoder.encode(value)
+        updates.append(try decoder.decode(TGUpdate.self, from: data))
+      } catch {
+        throw TGError(
+          code: -2,
+          descriptionText: "getUpdates 第 \(index + 1) 条更新无法解码，未确认该批次：\(error.localizedDescription)",
+          retryAfter: nil,
+          migrateToChatId: nil
+        )
+      }
+    }
+    return updates
   }
 
   func sendMessage(token: String, chatId: Int64, thread: TargetKind, threadId: Int64?, text: String, disableNotification: Bool = false, replyToMessageId: Int? = nil) async throws -> JSONValue {
@@ -97,6 +118,17 @@ actor TelegramAPI {
     ]
     if let caption { extra.append(("caption", .string(String(caption.prefix(1024))))) }
     return try await call("copyMessage", sendParams(chatId: chatId, thread: thread, threadId: threadId, extra: extra), token: token)
+  }
+
+  func copyMessages(token: String, fromChatId: Int64, messageIds: [Int], chatId: Int64, thread: TargetKind, threadId: Int64?) async throws -> JSONValue {
+    let ordered: [Int] = messageIds.sorted()
+    guard !ordered.isEmpty, ordered.count <= 100, ordered.allSatisfy({ $0 > 0 }), Set(ordered).count == ordered.count, fromChatId != chatId else {
+      throw TGError(code: -4, descriptionText: "相册来源或消息 ID 无效", retryAfter: nil, migrateToChatId: nil)
+    }
+    return try await call("copyMessages", sendParams(chatId: chatId, thread: thread, threadId: threadId, extra: [
+      ("from_chat_id", .int(fromChatId)),
+      ("message_ids", .array(ordered.map { .int(Int64($0)) }))
+    ]), token: token)
   }
 
   func sendByFileId(token: String, method: String, field: String, fileId: String, chatId: Int64, thread: TargetKind, threadId: Int64?, caption: String?) async throws -> JSONValue {
@@ -212,6 +244,15 @@ actor TelegramAPI {
     let commands: [JSONValue] = [
       .object(["command": .string("start"), "description": .string("开始 / 查看帮助")]),
       .object(["command": .string("help"), "description": .string("命令列表")]),
+      .object(["command": .string("band"), "description": .string("管理员绑定本群，开放群成员 AI")]),
+      .object(["command": .string("unband"), "description": .string("管理员解绑本群 AI")]),
+      .object(["command": .string("ai"), "description": .string("本群 AI 状态 / 管理员开关")]),
+      .object(["command": .string("ask"), "description": .string("群成员向 AI 提问")]),
+      .object(["command": .string("proactive"), "description": .string("管理员设置空闲主动发言")]),
+      .object(["command": .string("say"), "description": .string("管理员要求 Bot 在本群发言")]),
+      .object(["command": .string("compact"), "description": .string("管理员压缩本群共享上下文")]),
+      .object(["command": .string("memory"), "description": .string("查看本群上下文和摘要")]),
+      .object(["command": .string("plugins"), "description": .string("查看本群已启用工作流")]),
       .object(["command": .string("bind"), "description": .string("绑定当前聊天/话题")]),
       .object(["command": .string("targets"), "description": .string("列出所有目标")]),
       .object(["command": .string("test"), "description": .string("测试精准投递")]),

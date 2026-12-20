@@ -138,52 +138,63 @@ extension RouterEngine {
 
   func startWatchLoop() {
     guard watchTask == nil else { return }
+    watchWatch &+= 1
+    let epoch: Int = watchWatch
     watchTask = Task { [weak self] in
       while !Task.isCancelled {
-        await self?.pollWatchers()
+        guard let self, WatcherDeliveryPolicy.isCurrent(generation: self.watchWatch, expected: epoch) else { return }
+        await self.pollWatchers(epoch: epoch)
         try? await Task.sleep(for: .seconds(120))
       }
     }
   }
 
   func stopWatchLoop() {
+    watchWatch &+= 1
     watchTask?.cancel()
     watchTask = nil
   }
 
   func pollWatchers() async {
+    await pollWatchers(epoch: watchWatch)
+  }
+
+  private func pollWatchers(epoch: Int) async {
     let cfg: RouterConfig = configStore.config
-    guard !cfg.watchers.isEmpty else { return }
-    for i: Int in cfg.watchers.indices {
-      let w: Watcher = cfg.watchers[i]
-      guard w.enabled else { continue }
+    guard WatcherDeliveryPolicy.isCurrent(generation: watchWatch, expected: epoch), !cfg.watchers.isEmpty else { return }
+    for w: Watcher in cfg.watchers {
+      guard WatcherDeliveryPolicy.isCurrent(generation: watchWatch, expected: epoch), w.enabled else { continue }
       let posts: [ChannelWatcher.Post] = await watcher.fetchPosts(channel: w.channel, limit: 20)
-      guard !posts.isEmpty else { continue }
-      let fresh: [ChannelWatcher.Post] = posts.filter { $0.messageId > w.lastSeenMessageId }
+      guard WatcherDeliveryPolicy.isCurrent(generation: watchWatch, expected: epoch), !posts.isEmpty else { continue }
+      let currentWatcher: Watcher = configStore.config.watchers.first(where: { $0.id == w.id }) ?? w
+      let fresh: [ChannelWatcher.Post] = posts.filter { $0.messageId > currentWatcher.lastSeenMessageId }.sorted { $0.messageId < $1.messageId }
       guard !fresh.isEmpty else { continue }
-      guard let dest: Destination = cfg.destinations.first(where: { $0.id == w.destinationId && $0.enabled }) else {
-        continue
-      }
+      guard let dest: Destination = configStore.config.destinations.first(where: { $0.id == currentWatcher.destinationId && $0.enabled }) else { continue }
+      let currentConfig: RouterConfig = configStore.config
+      var deliveredIds: [Int] = []
       for p: ChannelWatcher.Post in fresh {
-        await forwardPost(p, from: w, to: dest, config: cfg)
+        guard WatcherDeliveryPolicy.isCurrent(generation: watchWatch, expected: epoch),
+              configStore.config.watchers.contains(where: { $0.id == w.id && $0.enabled }) else { return }
+        guard await forwardPost(p, from: currentWatcher, to: dest, config: currentConfig) else { break }
+        deliveredIds.append(p.messageId)
       }
+      guard !deliveredIds.isEmpty, WatcherDeliveryPolicy.isCurrent(generation: watchWatch, expected: epoch) else { continue }
       var updated: RouterConfig = configStore.config
-      if i < updated.watchers.count {
-        updated.watchers[i].lastSeenMessageId = fresh.map(\.messageId).max() ?? w.lastSeenMessageId
-      }
+      guard let index: Int = updated.watchers.firstIndex(where: { $0.id == w.id }) else { continue }
+      updated.watchers[index].lastSeenMessageId = max(updated.watchers[index].lastSeenMessageId, deliveredIds.max() ?? updated.watchers[index].lastSeenMessageId)
       configStore.config = updated
       configStore.saveNow()
     }
   }
 
-  func forwardPost(_ post: ChannelWatcher.Post, from w: Watcher, to dest: Destination, config: RouterConfig) async {
+  func forwardPost(_ post: ChannelWatcher.Post, from w: Watcher, to dest: Destination, config: RouterConfig) async -> Bool {
     let cleaned: ContentCleaner.CleanResult = ContentCleaner.clean(post.text, filter: config.filters)
     if cleaned.isPromo {
       logs.add("已过滤推广: @\(w.channel) #\(post.messageId)", level: "info")
-      return
+      return true
     }
     var body: String = cleaned.text
-    if body.isEmpty && !post.hasMedia { return }
+    if body.isEmpty && !post.hasMedia { return true }
     if body.isEmpty { body = "［图片/附件］" }
     if body.count > 4000 { body = String(body.prefix(4000)) + "…" }
     let header: String = (w.title.isEmpty || w.title == w.channel) ? "📡 @\(w.channel)" : "📡 \(w.title)"
@@ -192,8 +203,10 @@ extension RouterEngine {
         token: config.botToken, chatId: dest.chatId, thread: dest.kind, threadId: dest.threadId,
         text: "\(header)\n\n\(body)")
       logs.add("监听转发: @\(w.channel) #\(post.messageId)\(cleaned.removedLinks > 0 ? " · 去链接 \(cleaned.removedLinks)" : "")", level: "ok")
+      return true
     } catch {
       logs.add("监听转发失败: \(error.localizedDescription)", level: "error")
+      return false
     }
   }
 }

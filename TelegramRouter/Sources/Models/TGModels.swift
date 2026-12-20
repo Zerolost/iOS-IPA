@@ -35,6 +35,24 @@ struct TGUser: Decodable, Hashable, Sendable {
   }
 }
 
+struct TGEntity: Decodable, Sendable {
+  let type: String
+  let offset: Int
+  let length: Int
+  let user: TGUser?
+}
+
+struct TGReplyMessage: Decodable, Sendable {
+  let messageId: Int
+  let from: TGUser?
+  let text: String?
+
+  enum CodingKeys: String, CodingKey {
+    case messageId = "message_id"
+    case from, text
+  }
+}
+
 struct TGPhotoSize: Decodable, Sendable {
   let fileId: String
   let fileUniqueId: String?
@@ -208,6 +226,8 @@ struct TGMessage: Decodable, Sendable {
   let mediaGroupId: String?
   let text: String?
   let caption: String?
+  let entities: [TGEntity]?
+  let replyToMessage: TGReplyMessage?
   let photo: [TGPhotoSize]?
   let document: TGDocument?
   let video: TGVideo?
@@ -232,7 +252,8 @@ struct TGMessage: Decodable, Sendable {
     case directMessagesTopic = "direct_messages_topic"
     case forwardOrigin = "forward_origin"
     case mediaGroupId = "media_group_id"
-    case text, caption, photo, document, video, audio, voice, animation, sticker
+    case text, caption, photo, document, video, audio, voice, animation, sticker, entities
+    case replyToMessage = "reply_to_message"
     case forumTopicCreated = "forum_topic_created"
     case forumTopicEdited = "forum_topic_edited"
     case forumTopicClosed = "forum_topic_closed"
@@ -256,6 +277,8 @@ struct TGMessage: Decodable, Sendable {
     mediaGroupId = try? c.decode(String.self, forKey: .mediaGroupId)
     text = try? c.decode(String.self, forKey: .text)
     caption = try? c.decode(String.self, forKey: .caption)
+    entities = try? c.decode([TGEntity].self, forKey: .entities)
+    replyToMessage = try? c.decode(TGReplyMessage.self, forKey: .replyToMessage)
     photo = try? c.decode([TGPhotoSize].self, forKey: .photo)
     document = try? c.decode(TGDocument.self, forKey: .document)
     video = try? c.decode(TGVideo.self, forKey: .video)
@@ -286,6 +309,7 @@ struct TGUpdate: Decodable, Sendable {
   let message: TGMessage?
   let editedMessage: TGMessage?
   let channelPost: TGMessage?
+  let editedChannelPost: TGMessage?
   let myChatMember: TGChatMemberUpdated?
   let chatMember: TGChatMemberUpdated?
 
@@ -294,6 +318,7 @@ struct TGUpdate: Decodable, Sendable {
     case message
     case editedMessage = "edited_message"
     case channelPost = "channel_post"
+    case editedChannelPost = "edited_channel_post"
     case myChatMember = "my_chat_member"
     case chatMember = "chat_member"
   }

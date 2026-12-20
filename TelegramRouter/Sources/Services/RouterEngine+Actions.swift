@@ -18,7 +18,18 @@ final class ChatSession: ObservableObject {
 @MainActor
 extension RouterEngine {
   func isOwner(_ id: Int64, config: RouterConfig) -> Bool {
-    config.ownerIds.isEmpty || config.ownerIds.contains(id)
+    config.ownerIds.contains(id)
+  }
+
+  func isVerifiedGroupAdmin(_ msg: TGMessage, config: RouterConfig) async -> Bool {
+    guard ["group", "supergroup"].contains(msg.chat.type), let from: TGUser = msg.from, from.isBot != true else { return false }
+    if config.ownerIds.contains(from.id) { return true }
+    guard msg.senderChat == nil else { return false }
+    do {
+      let result: JSONValue = try await api.getChatMember(token: config.botToken, chatId: msg.chat.id, userId: from.id)
+      let status: String = result.objectValue?["status"]?.stringValue ?? ""
+      return status == "creator" || status == "administrator"
+    } catch { return false }
   }
 
   func reply(_ text: String, to msg: TGMessage, config: RouterConfig) async {
@@ -111,13 +122,35 @@ extension RouterEngine {
   }
 
   func handleCommand(_ raw: String, msg: TGMessage, config: RouterConfig) async {
-    let parts: [Substring] = raw.split(separator: " ", maxSplits: 1)
-    let cmd: String = String(parts.first ?? "").lowercased().split(separator: "@").first.map(String.init) ?? ""
+    let parts: [Substring] = raw.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+    let addressed: [Substring] = (parts.first ?? "").lowercased().split(separator: "@", maxSplits: 1)
+    let cmd: String = addressed.first.map(String.init) ?? ""
     let arg: String = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    if addressed.count == 2 {
+      if botUsername.isEmpty, let me: JSONValue = try? await api.getMe(token: config.botToken) {
+        botUsername = me.objectValue?["username"]?.stringValue?.lowercased() ?? ""
+      }
+      guard !botUsername.isEmpty, addressed[1] == botUsername else { return }
+    }
+    if msg.chat.type != "private" {
+      if await groupAI.handleCommand(raw, message: msg, config: config) { return }
+      if cmd == "/start" || cmd == "/help" {
+        await reply("群管理员用 /band 绑定本群后，所有成员可用 /ask 提问。/ai on 开启共享上下文与自由回复，/ai off 停用。主动消息默认关闭，由管理员用 /proactive on 开启。群聊管理不会开放全局设置或跨群投递。", to: msg, config: config)
+        return
+      }
+      let groupOnly: Set<String> = ["/bind", "/bindall", "/topics"]
+      let explicitOwner: Bool = msg.from.map { config.ownerIds.contains($0.id) } ?? false
+      if !explicitOwner {
+        guard groupOnly.contains(cmd), await isVerifiedGroupAdmin(msg, config: config) else {
+          await reply("这个管理命令仅限 Bot Owner；本群管理员可管理当前群的绑定和 AI。", to: msg, config: config)
+          return
+        }
+      }
+    }
 
     switch cmd {
     case "/start", "/help":
-      let owner: String = config.ownerIds.isEmpty ? "未限制（任何人可用）" : config.ownerIds.map(String.init).joined(separator: ", ")
+      let owner: String = config.ownerIds.isEmpty ? "未配置（全局管理未开放）" : config.ownerIds.map(String.init).joined(separator: ", ")
       await reply("""
       喜鹊路由 · Telegram 精准转发
 
@@ -132,7 +165,13 @@ extension RouterEngine {
       /bindall    — 一键绑定本群已知的全部话题
       /learn on|off — 群内话题是否自动收录
       /topics 名1, 名2 — 批量创建/对齐话题并绑定
+      /topics sync — 用个人账号同步真实话题名（Bot API 做不到）
       /chat       — 进入 AI 聊天测试模式
+      /reset      — 清空上下文与记忆
+      /compact    — 立即压缩上下文（372k 自动触发）
+      /memory     — 查看上下文与分层记忆
+      /remember 内容 — 写入长时记忆
+      /forget 词  — 清理中/短时记忆
       /targets    — 列出全部目标
       /test 名称  — 测试精准投递到指定目标
       /status     — 运行状态
@@ -182,15 +221,27 @@ extension RouterEngine {
       guard let item: PendingSend = pending.first else {
         await reply("没有待确认的消息。", to: msg, config: config); return
       }
-      pending.removeFirst()
-      guard let d: Destination = configStore.config.destinations.first(where: { $0.id == item.destinationId }) else { return }
-      do {
-        _ = try await api.copyMessage(token: config.botToken, fromChatId: item.fromChatId, messageId: item.fromMessageId, chatId: d.chatId, thread: d.kind, threadId: d.threadId)
-        await reply("✅ 已确认投递到 \(d.routeLabel)", to: msg, config: config)
-        logs.add("确认投递: \(d.routeLabel)", level: "ok")
-      } catch {
-        await reply("失败: \(error.localizedDescription)", to: msg, config: config)
+      guard let d: Destination = configStore.config.destinations.first(where: { $0.id == item.destinationId }) else {
+        await reply("确认目标已删除；待发项保留，未自动重发。", to: msg, config: config)
+        return
       }
+      let sourceIds: [Int] = item.fromMessageIds.isEmpty ? [item.fromMessageId] : Array(Set(item.fromMessageIds)).sorted()
+      do {
+        let result: JSONValue
+        if sourceIds.count == 1 {
+          result = try await api.copyMessage(token: config.botToken, fromChatId: item.fromChatId, messageId: sourceIds[0], chatId: d.chatId, thread: d.kind, threadId: d.threadId)
+        } else {
+          result = try await api.copyMessages(token: config.botToken, fromChatId: item.fromChatId, messageIds: sourceIds, chatId: d.chatId, thread: d.kind, threadId: d.threadId)
+        }
+        let acknowledged: [Int] = try DeliveryReceiptValidator.messageIDs(from: result, expectedCount: sourceIds.count)
+        pending.removeAll { $0.id == item.id }
+        await reply("✅ 已确认完整投递到 \(d.routeLabel)（\(acknowledged.count) 条）", to: msg, config: config)
+        logs.add("确认投递: \(d.routeLabel) · \(acknowledged.count) 条", level: "ok")
+      } catch {
+        await reply("未确认完整回执：\(error.localizedDescription)\n待发项已保留，未自动重发。", to: msg, config: config)
+        logs.add("确认投递需人工核对: \(error.localizedDescription)", level: "warn")
+      }
+
 
     case "/chat":
       await toggleChat(arg: arg, msg: msg, config: config)
@@ -199,7 +250,11 @@ extension RouterEngine {
       await bindAllTopics(msg: msg, config: config)
 
     case "/topics":
-      await createTopicsFromList(arg: arg, msg: msg, config: config)
+      if arg.lowercased() == "sync" || arg == "同步" {
+        await syncTopics(msg: msg, config: config)
+      } else {
+        await createTopicsFromList(arg: arg, msg: msg, config: config)
+      }
 
     case "/learn", "/autobind":
       await setLearn(arg, msg: msg, config: config)
@@ -212,6 +267,44 @@ extension RouterEngine {
 
     case "/unwatch":
       await unwatch(arg: arg, msg: msg, config: config)
+
+    case "/reset":
+      ChatMemoryStore.shared.clear(chatId: msg.chat.id)
+      chat.reset()
+      await reply("上下文与分层记忆已清空。", to: msg, config: config)
+
+    case "/compact":
+      let report: CompactReport = await ChatMemoryStore.shared.compact(chatId: msg.chat.id)
+      await reply("""
+      压缩完成
+      移除 \(report.removedTurns) 条，保留 \(report.keptTurns) 条
+      长时 \(report.long) · 中时 \(report.mid)
+      token \(report.beforeTokens) → \(report.afterTokens)
+      """, to: msg, config: config)
+
+    case "/memory":
+      let s: MemoryStats = ChatMemoryStore.shared.stats(chatId: msg.chat.id)
+      await reply("""
+      上下文 \(s.turns) 条 · \(s.tokens) tokens
+      长时记忆 \(s.long) · 中时 \(s.mid) · 短时 \(s.short)
+      自动压缩阈值 \(ChatMemoryStore.compactThreshold) tokens
+      """, to: msg, config: config)
+
+    case "/forget":
+      guard !arg.isEmpty else {
+        await reply("用法：/forget 关键词（只清中/短记忆，长时不删）", to: msg, config: config)
+        return
+      }
+      let n: Int = ChatMemoryStore.shared.forget(chatId: msg.chat.id, keyword: arg)
+      await reply("已清理 \(n) 条中/短时记忆。", to: msg, config: config)
+
+    case "/remember":
+      guard !arg.isEmpty else {
+        await reply("用法：/remember 要永久记住的内容", to: msg, config: config)
+        return
+      }
+      ChatMemoryStore.shared.remember(chatId: msg.chat.id, text: arg)
+      await reply("已写入长时记忆（不参与压缩丢弃）。", to: msg, config: config)
 
     case "/works":
       let list: String = works.works.isEmpty ? "（暂无作品档案）" : works.works.map { w in
@@ -265,26 +358,7 @@ extension RouterEngine {
 
   // 人格对话：按行拆成多条消息依次发送（鲸鲸的核心特征）
   func personaReply(text: String, msg: TGMessage, config: RouterConfig) async {
-    chat.isThinking = true
-    defer { chat.isThinking = false }
-    chat.turns.append(AIChat.Turn(role: "user", content: String(text.prefix(4000))))
-    if chat.turns.count > 16 { chat.turns = Array(chat.turns.suffix(16)) }
-
-    var ai: AIConfig = config.ai
-    ai.chatMaxTokens = min(ai.chatMaxTokens, 400)
-    let result: AIChat.Outcome = await AIChat.send(
-      config: ai, system: config.ai.effectiveChatPrompt, turns: chat.turns)
-
-    switch result {
-    case .ok(let out):
-      let lines: [String] = PersonaBubbles.split(out.text)
-      chat.turns.append(AIChat.Turn(role: "assistant", content: lines.joined(separator: "\n")))
-      await sendBubbles(lines, to: msg, config: config)
-    case .failed(let err):
-      chat.turns.removeLast()
-      logs.add("人格回复失败: \(err)", level: "error")
-      await sendBubbles(["呜……鲸鲸卡住了喵"], to: msg, config: config)
-    }
+    await chatReply(text: text, msg: msg, config: config)
   }
 
   // 依次发多条，模拟打字节奏；第一条挂回复
@@ -332,30 +406,51 @@ extension RouterEngine {
   func chatReply(text: String, msg: TGMessage, config: RouterConfig) async {
     chat.isThinking = true
     defer { chat.isThinking = false }
-    chat.turns.append(AIChat.Turn(role: "user", content: String(text.prefix(4000))))
-    if chat.turns.count > 20 { chat.turns = Array(chat.turns.suffix(20)) }
-
-    let started: Date = Date()
-    let result: AIChat.Outcome = await AIChat.send(
-      config: config.ai, system: config.ai.effectiveChatPrompt, turns: chat.turns)
-    let elapsed: Double = Date().timeIntervalSince(started)
-
+    let chatId: Int64 = msg.chat.id
+    let memory: ChatMemoryStore = ChatMemoryStore.shared
+    let trimmed: String = String(text.prefix(8000))
+    memory.append(chatId: chatId, role: "user", content: trimmed)
+    let settings: GroupAISettings = GroupAISettings()
+    let budget: Int = GroupAIModelPolicy.inputBudget(config: config.ai, settings: settings)
+    if memory.needsCompact(chatId: chatId, threshold: budget) {
+      let report: CompactReport = await memory.compact(chatId: chatId)
+      logs.add("私聊上下文压缩：\(report.beforeTokens)→\(report.afterTokens)", level: "ok")
+    }
+    let recalled: [MemoryItem] = memory.recall(chatId: chatId, query: trimmed, limit: 6)
+    var system: String = config.ai.effectiveChatPrompt
+    if !recalled.isEmpty {
+      system += "\n\n[记忆索引]\n" + recalled.map { "- (\($0.tier.label)期) \($0.text)" }.joined(separator: "\n")
+    }
+    var turns: [AIChat.Turn] = memory.turns(chatId: chatId, limit: Int.max)
+    if let photo: TGPhotoSize = msg.photo?.last, GroupAIModelPolicy.supportsVision(model: config.ai.model) {
+      do {
+        if let image: String = try await GroupAIImage.dataURL(api: api, token: config.botToken, fileId: photo.fileId, declaredBytes: photo.fileSize), !turns.isEmpty {
+          turns[turns.count - 1] = AIChat.Turn(role: "user", content: trimmed.isEmpty ? "请查看这张图片" : trimmed, images: [image])
+        }
+      } catch { logs.add("图片未能读取，保留文字上下文", level: "warn") }
+    }
+    chat.turns = Array(turns.suffix(40))
+    let sink: PrivateAIStreamingSink = PrivateAIStreamingSink(api: api, token: config.botToken, message: msg, allowed: { [weak self] in
+      await MainActor.run { self?.isRunning == true && self?.configStore.config.botToken == config.botToken }
+    })
+    let result: AIChat.Outcome = await AIChat.stream(config: config.ai, system: system, turns: turns, onDelta: { delta in await sink.append(delta) })
+    guard !Task.isCancelled, isRunning else { return }
     switch result {
     case .ok(let out):
-      chat.turns.append(AIChat.Turn(role: "assistant", content: out.text))
-      chat.lastError = ""
-      let footer: [String] = [
-        out.usage.isEmpty ? nil : out.usage,
-        String(format: "%.1fs", out.latency)
-      ].compactMap { $0 }
-      let body: String = "\(out.text)\n\n— \(out.model) · \(footer.joined(separator: " · "))"
-      await reply(body, to: msg, config: config)
-      logs.add("聊天回复成功 · \(String(format: "%.1fs", elapsed))", level: "ok")
-    case .failed(let err):
-      chat.turns.removeLast()
-      chat.lastError = err
-      await reply("❌ 模型调用失败\n\(err)", to: msg, config: config)
-      logs.add("聊天失败: \(err)", level: "error")
+      do {
+        try await sink.finish()
+        memory.append(chatId: chatId, role: "assistant", content: out.text)
+        chat.turns.append(AIChat.Turn(role: "assistant", content: out.text))
+        chat.lastError = ""
+        logs.add("流式聊天完成 · \(out.model) · \(String(format: "%.1fs", out.latency))", level: "ok")
+      } catch {
+        chat.lastError = "流式发送中断，已发送部分保留"
+        logs.add(chat.lastError, level: "error")
+      }
+    case .failed(let error):
+      chat.lastError = error
+      logs.add("流式聊天失败：\(error)", level: "error")
+      await reply("模型流式回复中断；已收到的部分会保留，不自动重新发送。", to: msg, config: config)
     }
   }
 
@@ -512,8 +607,17 @@ extension RouterEngine {
       await reply("请把目标频道/群里的一条消息转发给我，或把我加进目标群/频道设为管理员。私聊无法用 /bind 绑定外部目标。", to: msg, config: config)
       return
     }
-    let name: String = arg.isEmpty ? (chat.title ?? "聊天 \(chat.id)") : arg
     let isTopic: Bool = chat.isForum == true && msg.messageThreadId != nil
+    var name: String = arg
+    if name.isEmpty, isTopic, let tid: Int = msg.messageThreadId {
+      if let cached: String = learnTopics[chat.id]?[Int64(tid)], !cached.isEmpty {
+        name = cached
+      } else if let account, account.isReady {
+        let list: [(id: Int64, name: String)] = await account.forumTopics(chatId: chat.id)
+        if let hit = list.first(where: { $0.id == Int64(tid) }) { name = hit.name }
+      }
+    }
+    if name.isEmpty { name = chat.title ?? "聊天 \(chat.id)" }
     let kind: TargetKind = isTopic ? .forumTopic : (msg.isTopicMessage == true ? .general : .chat)
     var cfg: RouterConfig = config
     let d: Destination = Destination(
@@ -526,6 +630,54 @@ extension RouterEngine {
     configStore.saveNow()
     await reply("已绑定：\(d.routeLabel)\nchat_id: `\(chat.id)`\n\(kind == .forumTopic ? "message_thread_id: `\(d.threadId ?? 0)`" : kind == .general ? "General 话题（发送时省略 thread id）" : "普通聊天")", to: msg, config: config)
     logs.add("手动绑定: \(d.routeLabel)", level: "ok")
+  }
+
+  // 用个人账号（TDLib）拉真实话题名；Bot API 无此能力
+  func syncTopics(msg: TGMessage, config: RouterConfig) async {
+    guard msg.chat.isForum == true else {
+      await reply("当前聊天不是论坛群。", to: msg, config: config)
+      return
+    }
+    guard let account, account.isReady else {
+      await reply("""
+      需要先在「设置 → 个人账号」登录（TDLib）。
+      Bot API 不提供话题列表，只有个人账号能读取话题名称。
+      """, to: msg, config: config)
+      return
+    }
+    let list: [(id: Int64, name: String)] = await account.forumTopics(chatId: msg.chat.id)
+    guard !list.isEmpty else {
+      await reply("没有取到话题（可能需要账号是该群成员，或群没有话题）。", to: msg, config: config)
+      return
+    }
+    var cfg: RouterConfig = config
+    var added: Int = 0
+    var renamed: Int = 0
+    for item in list {
+      if let idx: Int = cfg.destinations.firstIndex(where: {
+        $0.chatId == msg.chat.id && $0.kind == .forumTopic && $0.threadId == item.id
+      }) {
+        if cfg.destinations[idx].name != item.name {
+          cfg.destinations[idx].name = item.name
+          cfg.destinations[idx].aliases = Array(Set(cfg.destinations[idx].aliases + [item.name]))
+          renamed += 1
+        }
+      } else {
+        cfg.destinations.append(Destination(
+          name: item.name, chatId: msg.chat.id, chatTitle: msg.chat.title ?? "",
+          kind: .forumTopic, threadId: item.id, aliases: [item.name], keywords: []))
+        added += 1
+      }
+      learnTopics[msg.chat.id, default: [:]][item.id] = item.name
+    }
+    configStore.config = cfg
+    configStore.saveNow()
+    let preview: String = list.prefix(20).map { "· \($0.name)  #\($0.id)" }.joined(separator: "\n")
+    await reply("""
+    已同步话题：新增 \(added)，改名 \(renamed)，共 \(list.count)
+    \(preview)
+    """, to: msg, config: config)
+    logs.add("同步话题: 新增 \(added) 改名 \(renamed)", level: "ok")
   }
 
   // 核心：识别 → 选目标 → 精准投递
@@ -564,6 +716,7 @@ extension RouterEngine {
     if config.requireConfirm {
       pending.insert(PendingSend(
         fromChatId: primary.chat.id, fromMessageId: primary.messageId,
+        fromMessageIds: Array(Set(items.map(\.messageId))).sorted(),
         preview: String(text.prefix(80)), destinationId: d.id, reason: final.reason), at: 0)
       await reply("待确认：将投递到 \(d.routeLabel)\n依据: \(final.source) · \(final.reason)\n\n回复 /ok 确认。", to: primary, config: config)
       return

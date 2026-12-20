@@ -1,0 +1,233 @@
+{
+  "format": "routerpack",
+  "schema_version": 2,
+  "id": "group-copilot",
+  "name": "群聊助手",
+  "version": "1.0.0",
+  "description": "翻译、看图、摘要、提取待办、改写和分类。全部由成员发命令调用。",
+  "enabled": false,
+  "requires": [
+    "ai.result.json.v1",
+    "ai.stream.v1",
+    "ai.vision.v1",
+    "context.policy.v1",
+    "group.events.v1",
+    "group.reply.v1",
+    "memory.recent.v1",
+    "memory.summary.v1"
+  ],
+  "timezone": "Asia/Shanghai",
+  "limits": {
+    "daily_runs": 50,
+    "cooldown_seconds": 3
+  },
+  "workflows": [
+    {
+      "id": "translate",
+      "name": "双向翻译",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "tr"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "translate",
+          "instruction": "英文译为简体中文，中文译为英文。只交付译文，保留链接、代码和排版。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "vision",
+      "name": "看图问答",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "look"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 1
+      },
+      "when": {
+        "media": "image"
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "describe",
+          "instruction": "结合附图回答，区分看见的事实与推测。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "recap",
+      "name": "群聊摘要",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "recap"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "group",
+        "recent": 40,
+        "summary": true,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "summarize",
+          "instruction": "按结论、分歧、待确认三段总结。不要补写未讨论内容。",
+          "stream": true,
+          "max_tokens": 1100,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "todos",
+      "name": "本话题待办",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "todos"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "thread",
+        "recent": 16,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "extract",
+          "instruction": "提取任务、负责人、截止时间和原始消息编号。未提及的字段填待确认。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "rewrite",
+      "name": "润色草稿",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "polish"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "current",
+        "recent": 1,
+        "summary": false,
+        "images": 0
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "rewrite",
+          "instruction": "保留事实和语气，去掉重复措辞，只输出修改后的文字。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    },
+    {
+      "id": "sort",
+      "name": "分类与建议",
+      "priority": 50,
+      "trigger": {
+        "kind": "command",
+        "name": "triage"
+      },
+      "audience": "members",
+      "context": {
+        "scope": "group",
+        "recent": 20,
+        "summary": false,
+        "images": 0,
+        "policy": {
+          "max_age_seconds": 86400,
+          "include_bots": false,
+          "identities": "anonymous",
+          "quotes": "omit",
+          "input_tokens": 8192
+        }
+      },
+      "steps": [
+        {
+          "kind": "ai",
+          "task": "classify",
+          "instruction": "将消息归入缺陷、咨询、需求或其他，只按结果契约返回 JSON。",
+          "stream": true,
+          "max_tokens": 200,
+          "temperature": 0.3,
+          "result": {
+            "format": "json",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "question",
+                    "request",
+                    "other"
+                  ],
+                  "maxLength": 16
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "category",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "kind": "ai",
+          "task": "answer",
+          "instruction": "根据上一步已校验的类别给出下一步处理建议，注明类别，不声称已执行。",
+          "stream": true,
+          "max_tokens": 800,
+          "temperature": 0.3
+        }
+      ],
+      "output": "reply"
+    }
+  ]
+}

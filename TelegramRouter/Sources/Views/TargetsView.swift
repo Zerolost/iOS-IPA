@@ -15,55 +15,59 @@ struct TargetsView: View {
         LazyVStack(spacing: 16) {
           GlassCard {
             SectionHeader(title: "精准投递目标", systemImage: "target")
-            Text("频道 / 群聊 / 话题 / General / 频道私信话题 / 社群内多个聊天，都在这里绑定与匹配。")
-              .font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-              Button("新增目标") { Haptics.tap(); showAdd = true }.buttonStyle(.glassProminent)
-              Button("测试全部") { Haptics.tap(); testAll() }.buttonStyle(.glass)
+            Text("绑定频道、群聊、话题、General 或频道私信；同一社群可绑定多个聊天。")
+              .font(.footnote).foregroundStyle(.secondary)
+            RouterFlow {
+              Button("新增目标", systemImage: "plus") { Haptics.tap(); showAdd = true }
+                .buttonStyle(.glassProminent)
+              Button("测试全部") { Haptics.tap(); testAll() }
+                .buttonStyle(.glass)
+                .disabled(!config.config.destinations.contains(where: \.enabled))
             }
+            .controlSize(.large)
           }
-
+          if config.config.destinations.isEmpty {
+            RouterEmpty(title: "暂无目标", systemImage: "paperplane",
+                        detail: "将目标频道或群聊的任意一条消息转发给 Bot，即可自动绑定 chat_id。")
+          }
           ForEach(config.config.destinations) { d in
-            ListRowCard(spacing: 9) {
-              HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 5) {
-                  Text(d.name).font(.headline)
-                  Text(d.routeLabel).font(.caption).foregroundStyle(.secondary)
-                  Text("chat_id \(d.chatId)" + (d.threadId.map { " · thread \($0)" } ?? ""))
-                    .font(.caption2.monospaced()).foregroundStyle(.tertiary)
-                }
-                Spacer()
-                StatusPill(title: d.enabled ? d.kind.label : "停用", color: d.enabled ? .blue : .gray)
+            ListRowCard {
+              Text(d.name).font(.headline).accessibilityAddTraits(.isHeader)
+              RouterFlow {
+                StatusPill(title: d.enabled ? "已启用" : "已停用", color: d.enabled ? .green : .gray)
+                StatusPill(title: d.kind.label, color: .blue)
               }
+              Text(d.routeLabel).font(.subheadline)
+              Text("chat_id \(d.chatId)" + (d.threadId.map { " · thread \($0)" } ?? ""))
+                .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
               if !d.aliases.isEmpty || !d.keywords.isEmpty {
-                Text("线索: " + (d.aliases + d.keywords).joined(separator: "、"))
-                  .font(.caption2).foregroundStyle(.secondary)
+                Text("线索：" + (d.aliases + d.keywords).joined(separator: "、"))
+                  .font(.footnote).foregroundStyle(.secondary)
               }
-              HStack(spacing: 10) {
+              Divider()
+              RouterFlow {
                 Button("编辑") { Haptics.tap(); editing = d }.buttonStyle(.glass)
                 Button("测试") { Haptics.tap(); test(d) }.buttonStyle(.glass)
-                Button(d.enabled ? "停用" : "启用") { Haptics.tap(); toggle(d) }.buttonStyle(.glass)
-                Button("删除") { Haptics.warning(); delete(d) }.buttonStyle(.glass)
+                Button(d.enabled ? "停用" : "启用") { Haptics.tap(); toggle(d) }
+                  .buttonStyle(.glass).routerFeedback(d.enabled)
+                RouterDelete(title: "删除目标「\(d.name)」及关联规则？") { Haptics.warning(); delete(d) }
               }
-              .font(.caption)
-            }
-          }
-
-          if config.config.destinations.isEmpty {
-            GlassCard {
-              Text("暂无目标").font(.headline)
-              Text("最快方式：把目标频道/群聊里任意一条消息转发给 Bot，会自动绑定 chat_id。")
-                .font(.caption).foregroundStyle(.secondary)
+              .font(.subheadline.weight(.medium)).controlSize(.large)
             }
           }
         }
         .padding(16)
       }
-      .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+      .routerBackdrop()
       .navigationTitle("目标")
-      .sheet(isPresented: $showAdd) { DestinationEditor(destination: nil) }
-      .sheet(item: $editing) { DestinationEditor(destination: $0) }
+      .navigationSubtitle("共 \(config.config.destinations.count) 个目标")
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("新增目标", systemImage: "plus") { Haptics.tap(); showAdd = true }
+        }
+      }
+      .sheet(isPresented: $showAdd) { DestinationEditor(destination: nil).presentationBackground(.ultraThinMaterial) }
+      .sheet(item: $editing) { DestinationEditor(destination: $0).presentationBackground(.ultraThinMaterial) }
     }
   }
 
@@ -101,6 +105,8 @@ struct DestinationEditor: View {
   @Environment(\.dismiss) private var dismiss
   let destination: Destination?
   @State private var draft: Destination = Destination(name: "", chatId: 0)
+  @State private var prepared: Bool = false
+  @State private var chatText: String = ""
   @State private var aliasesText: String = ""
   @State private var keywordsText: String = ""
   @State private var communityText: String = ""
@@ -111,18 +117,17 @@ struct DestinationEditor: View {
       ScrollView {
         VStack(spacing: 16) {
           GlassCard {
-            SectionHeader(title: destination == nil ? "新增目标" : "编辑目标", systemImage: "square.and.pencil")
+            SectionHeader(title: "聊天与话题", systemImage: "bubble.left.and.bubble.right")
             LabeledField(title: "名称 / 话题名", text: $draft.name, placeholder: "科技资讯")
-            LabeledField(title: "chat_id（-100 开头或负数）", text: Binding(
-              get: { draft.chatId == 0 ? "" : String(draft.chatId) },
-              set: { draft.chatId = Int64($0.filter { $0.isNumber || $0 == "-" }) ?? 0 }
-            ), placeholder: "-1001234567890", keyboard: .numbersAndPunctuation)
+            LabeledField(title: "chat_id（-100 开头或负数）", text: $chatText,
+                         placeholder: "-1001234567890", keyboard: .numbersAndPunctuation)
             LabeledField(title: "聊天标题 / 社群名", text: $draft.chatTitle, placeholder: "我的社群")
             LabeledField(title: "社群 ID（可选）", text: $communityText, keyboard: .numberPad)
             Picker("目标类型", selection: $draft.kind) {
               ForEach(TargetKind.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
+            .routerFeedback(draft.kind)
             if draft.kind == .forumTopic || draft.kind == .directMessages {
               LabeledField(title: draft.kind == .forumTopic ? "message_thread_id" : "direct_messages_topic_id", text: $threadText, keyboard: .numberPad)
             }
@@ -138,39 +143,40 @@ struct DestinationEditor: View {
             LabeledField(title: "备注", text: $draft.note, placeholder: "可选")
             Toggle("启用", isOn: $draft.enabled)
           }
-          Button("保存") {
-            draft.aliases = splitList(aliasesText)
-            draft.keywords = splitList(keywordsText)
-            draft.communityId = Int64(communityText.filter(\.isNumber))
-            draft.threadId = Int64(threadText.filter(\.isNumber))
-            var list: [Destination] = config.config.destinations
-            if let i: Int = list.firstIndex(where: { $0.id == draft.id }) { list[i] = draft }
-            else { list.append(draft) }
-            config.config.destinations = list
-            config.saveNow()
-            Haptics.success()
-            dismiss()
-          }
-          .buttonStyle(.glassProminent)
         }
         .padding(16)
       }
-      .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+      .scrollDismissesKeyboard(.interactively)
+      .routerBackdrop()
       .navigationTitle(destination == nil ? "新增目标" : "编辑目标")
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("关闭") { Haptics.tap(); dismiss() }
-        }
-      }
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { RouterEditorActions(save: save) }
       .onAppear {
+        guard !prepared else { return }
+        prepared = true
         if let destination { draft = destination }
+        chatText = draft.chatId == 0 ? "" : String(draft.chatId)
         aliasesText = draft.aliases.joined(separator: ", ")
         keywordsText = draft.keywords.joined(separator: ", ")
         communityText = draft.communityId.map(String.init) ?? ""
         threadText = draft.threadId.map(String.init) ?? ""
       }
     }
+  }
+
+  private func save() {
+    draft.chatId = Int64(chatText.filter { $0.isNumber || $0 == "-" }) ?? 0
+    draft.aliases = splitList(aliasesText)
+    draft.keywords = splitList(keywordsText)
+    draft.communityId = Int64(communityText.filter(\.isNumber))
+    draft.threadId = Int64(threadText.filter(\.isNumber))
+    var list: [Destination] = config.config.destinations
+    if let i: Int = list.firstIndex(where: { $0.id == draft.id }) { list[i] = draft }
+    else { list.append(draft) }
+    config.config.destinations = list
+    config.saveNow()
+    Haptics.success()
+    dismiss()
   }
 
   private func splitList(_ text: String) -> [String] {

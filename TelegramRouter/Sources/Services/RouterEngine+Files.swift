@@ -25,9 +25,27 @@ extension RouterEngine {
     guard let file: (fileId: String, name: String, size: Int) = incomingFile(msg) else { return }
 
     let isArchive: Bool = ContentCleaner.isArchive(file.name)
-    guard let dest: Destination = config.destinations.first(where: \.enabled) else {
+    guard let filePlan: FileDeliveryPolicy.Plan = FileDeliveryPolicy.plan(
+      fileName: file.name, caption: msg.caption, config: config, classifier: classifier) else {
       await reply("还没有绑定任何目标，先转发一条目标聊天消息或把 Bot 加进群。", to: msg, config: config)
       return
+    }
+    let dest: Destination = filePlan.destination
+    switch filePlan.mode {
+    case .dryRun:
+      logs.add("[模拟] 文件将投递到 \(dest.routeLabel) · \(filePlan.decision.source) · \(filePlan.decision.reason)", level: "info")
+      await reply("[模拟投递] \(dest.routeLabel)\n依据: \(filePlan.decision.source) · \(filePlan.decision.reason)", to: msg, config: config)
+      return
+    case .requireConfirmation:
+      pending.insert(PendingSend(
+        fromChatId: msg.chat.id, fromMessageId: msg.messageId,
+        fromMessageIds: [msg.messageId],
+        preview: String((msg.caption ?? file.name).prefix(80)), destinationId: dest.id,
+        reason: "文件 · \(filePlan.decision.reason)"), at: 0)
+      await reply("待确认：文件将投递到 \(dest.routeLabel)\n依据: \(filePlan.decision.source) · \(filePlan.decision.reason)\n\n回复 /ok 确认。", to: msg, config: config)
+      return
+    case .send:
+      break
     }
 
     if isArchive, config.archive.enabled {
@@ -127,16 +145,15 @@ extension RouterEngine {
 
     var introMessageId: Int = 0
     let header: String = buildHeader(plan: plan, extra: nil)
-    if !header.isEmpty {
-      introMessageId = await sendIntro(header, destination: dest, config: config, msg: msg)
-    }
 
     do {
-      // 个人账号可用时：介绍走 MTProto（去掉来源），文件仍用 Bot file_id 转发（不重复下载）
-      if shouldUseMTProto(config), let sender, !header.isEmpty {
-        try await sender.sendText(header, to: dest)
-      } else if !header.isEmpty {
-        introMessageId = await sendIntro(header, destination: dest, config: config, msg: msg)
+      // 介绍只在这里选择一个通道发送一次；此前入口先发 Bot，随后又按通道再发一遍。
+      if !header.isEmpty {
+        if shouldUseMTProto(config), let sender {
+          try await sender.sendText(header, to: dest)
+        } else {
+          introMessageId = await sendIntro(header, destination: dest, config: config, msg: msg)
+        }
       }
 
       _ = try await api.sendByFileId(

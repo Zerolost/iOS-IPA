@@ -6,89 +6,70 @@ import UIKit
 @available(iOS 26.0, *)
 enum AppBackdrop {
   static let renderSize: CGSize = CGSize(width: 1290, height: 2796)
-  private static var cache: [String: UIImage] = [:]
-  private static let lock: NSLock = NSLock()
+  private static let cache: NSCache<NSString, UIImage> = {
+    let images: NSCache<NSString, UIImage> = NSCache()
+    images.countLimit = 2
+    return images
+  }()
 
-  static func image(mode: BackgroundMode) -> UIImage {
-    let key: String = mode.rawValue
-    lock.lock()
-    defer { lock.unlock() }
-    if let hit = cache[key] { return hit }
-    let img: UIImage = render(mode: mode)
-    cache[key] = img
-    return img
+  static func image(mode: BackgroundMode, scheme: ColorScheme = .dark) -> UIImage {
+    let night: Bool = scheme == .dark
+    let key: NSString = (mode.rawValue + (night ? ".night" : ".day")) as NSString
+    if let hit: UIImage = cache.object(forKey: key) { return hit }
+    let image: UIImage = render(midnight: mode == .midnight, night: night)
+    cache.setObject(image, forKey: key)
+    return image
   }
 
-  private static func render(mode: BackgroundMode) -> UIImage {
+  private static func render(midnight: Bool, night: Bool) -> UIImage {
     let size: CGSize = renderSize
     let w: CGFloat = size.width
     let h: CGFloat = size.height
-    let renderer: UIGraphicsImageRenderer = UIGraphicsImageRenderer(
-      size: size, format: UIGraphicsImageRendererFormat.preferred())
+    let format: UIGraphicsImageRendererFormat = UIGraphicsImageRendererFormat.preferred()
+    format.scale = 1
+    format.preferredRange = .standard
+    format.opaque = true
+    let renderer: UIGraphicsImageRenderer = UIGraphicsImageRenderer(size: size, format: format)
     return renderer.image { ctx in
       let cg: CGContext = ctx.cgContext
 
-      // 底色
-      let base: [CGColor] = mode == .midnight
-        ? [rgb(2, 3, 8).cgColor, rgb(6, 10, 20).cgColor, rgb(2, 3, 7).cgColor]
-        : [rgb(6, 12, 28).cgColor, rgb(12, 26, 52).cgColor, rgb(4, 9, 22).cgColor]
-      if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: base as CFArray, locations: [0, 0.42, 1]) {
-        cg.drawLinearGradient(g, start: CGPoint(x: w * 0.15, y: 0), end: CGPoint(x: w * 0.85, y: h), options: [])
+      let palette: [UIColor]
+      if night {
+        palette = midnight
+          ? [rgb(4, 8, 17), rgb(10, 19, 37), rgb(5, 10, 22), rgb(11, 16, 32), rgb(3, 6, 15)]
+          : [rgb(5, 27, 47), rgb(10, 65, 88), rgb(13, 24, 54), rgb(19, 33, 67), rgb(9, 15, 36)]
+      } else {
+        palette = midnight
+          ? [rgb(218, 226, 243), rgb(200, 214, 236), rgb(239, 242, 249), rgb(219, 225, 241), rgb(232, 236, 247)]
+          : [rgb(216, 242, 253), rgb(173, 222, 245), rgb(237, 246, 255), rgb(212, 232, 252), rgb(235, 235, 252)]
       }
-
-      // 极光：只在顶部 0~26%，强度足够肉眼可见
-      drawAurora(cg, w: w, h: h,
-                 start: CGPoint(x: -0.15 * w, y: 0.10 * h),
-                 control: CGPoint(x: 0.45 * w, y: 0.01 * h),
-                 end: CGPoint(x: 1.15 * w, y: 0.19 * h),
-                 color: rgba(40, 220, 200, 0.85), width: 105)
-      drawAurora(cg, w: w, h: h,
-                 start: CGPoint(x: -0.10 * w, y: 0.21 * h),
-                 control: CGPoint(x: 0.55 * w, y: 0.09 * h),
-                 end: CGPoint(x: 1.10 * w, y: 0.30 * h),
-                 color: rgba(58, 140, 255, 0.70), width: 140)
-      if mode == .aurora {
-        drawAurora(cg, w: w, h: h,
-                   start: CGPoint(x: -0.05 * w, y: 0.36 * h),
-                   control: CGPoint(x: 0.62 * w, y: 0.28 * h),
-                   end: CGPoint(x: 1.05 * w, y: 0.44 * h),
-                   color: rgba(150, 90, 245, 0.40), width: 165)
+      let space: CGColorSpace = CGColorSpaceCreateDeviceRGB()
+      if let base: CGGradient = CGGradient(colorsSpace: space, colors: palette.map(\.cgColor) as CFArray,
+                                           locations: [0, 0.18, 0.48, 0.82, 1]) {
+        cg.drawLinearGradient(base, start: .zero, end: CGPoint(x: 0, y: h), options: [])
       }
+      let tide: UIColor = midnight ? rgb(113, 151, 208) : rgb(16, 221, 192)
+      let sky: UIColor = midnight ? rgb(122, 127, 211) : rgb(98, 110, 252)
+      let depth: CGFloat = midnight ? 0.48 : 1
+      drawGlow(cg, center: CGPoint(x: 0.03 * w, y: 0.17 * h), radius: 0.80 * w,
+               color: tide.withAlphaComponent(depth * (night ? 0.42 : 0.55)))
+      drawGlow(cg, center: CGPoint(x: w, y: 0.31 * h), radius: 0.92 * w,
+               color: sky.withAlphaComponent(depth * 0.48))
 
-      // 侧向光晕，给玻璃卡片折射色彩
-      drawGlow(cg, center: CGPoint(x: 0.04 * w, y: 0.60 * h), radius: 0.80 * w,
-               color: rgba(46, 128, 255, 0.30))
-      drawGlow(cg, center: CGPoint(x: 0.98 * w, y: 0.88 * h), radius: 0.72 * w,
-               color: rgba(140, 77, 235, 0.26))
-
-      // 鲸鱼剪影
-      drawWhale(cg, w: w, h: h, alpha: mode == .midnight ? 0.05 : 0.085)
-
-      // 星点
+      drawGlow(cg, center: CGPoint(x: 0.02 * w, y: 0.65 * h), radius: 0.8 * w,
+               color: rgba(46, 128, 255, depth * 0.28))
+      drawGlow(cg, center: CGPoint(x: 0.96 * w, y: 0.86 * h), radius: 0.74 * w,
+               color: sky.withAlphaComponent(depth * 0.36))
+      let crest: UIColor = night ? rgb(136, 246, 255) : .white
+      drawAurora(cg, size: size, top: 0.12, slope: 0.12, bend: -0.15, color: crest.withAlphaComponent(depth * 0.54))
+      drawAurora(cg, size: size, top: 0.27, slope: -0.17, bend: 0.13, color: tide.withAlphaComponent(depth * 0.48))
+      if !midnight {
+        drawAurora(cg, size: size, top: 0.38, slope: -0.12, bend: -0.11, color: sky.withAlphaComponent(0.42))
+      }
+      drawAurora(cg, size: size, top: 0.71, slope: 0.10, bend: 0.12, color: crest.withAlphaComponent(depth * 0.26))
+      let whale: UIColor = night ? .white : rgb(23, 71, 139)
+      drawWhale(cg, w: w, h: h, color: whale.withAlphaComponent(midnight ? 0.06 : 0.11))
       drawStars(cg, w: w, h: h)
-
-      // 中部压暗：保证白字与卡片可读（但不至于黑成一片）
-      let scrim: [CGColor] = [
-        UIColor.black.withAlphaComponent(0).cgColor,
-        UIColor.black.withAlphaComponent(0.34).cgColor,
-        UIColor.black.withAlphaComponent(0.34).cgColor,
-        UIColor.black.withAlphaComponent(0.10).cgColor,
-        UIColor.black.withAlphaComponent(0).cgColor
-      ]
-      if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: scrim as CFArray, locations: [0, 0.16, 0.44, 0.68, 0.82]) {
-        cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
-      }
-
-      // 上下暗角
-      let vignette: [CGColor] = [
-        UIColor.black.withAlphaComponent(0.38).cgColor,
-        UIColor.clear.cgColor,
-        UIColor.clear.cgColor,
-        UIColor.black.withAlphaComponent(0.34).cgColor
-      ]
-      if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: vignette as CFArray, locations: [0, 0.14, 0.82, 1]) {
-        cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: h), options: [])
-      }
     }
   }
 
@@ -102,30 +83,42 @@ enum AppBackdrop {
     UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a)
   }
 
-  private static func drawAurora(_ cg: CGContext, w: CGFloat, h: CGFloat,
-                                 start: CGPoint, control: CGPoint, end: CGPoint,
-                                 color: UIColor, width: CGFloat) {
-    let layers: [(CGFloat, CGFloat)] = [(3.2, 0.22), (2.0, 0.42), (1.2, 0.70), (0.6, 1.0)]
-    for (mul, alpha) in layers {
-      cg.saveGState()
-      cg.setLineCap(.round)
-      cg.setStrokeColor(color.withAlphaComponent(color.cgColor.alpha * alpha).cgColor)
-      cg.setLineWidth(width * mul)
-      cg.setBlendMode(.plusLighter)
-      let path: CGMutablePath = CGMutablePath()
-      path.move(to: start)
-      path.addQuadCurve(to: end, control: control)
-      cg.addPath(path)
-      cg.strokePath()
-      cg.restoreGState()
+  private static func drawAurora(_ cg: CGContext, size: CGSize, top: CGFloat, slope: CGFloat,
+                                 bend: CGFloat, color: UIColor) {
+    let w: CGFloat = size.width
+    let h: CGFloat = size.height
+    let start: CGPoint = CGPoint(x: -0.04 * w, y: top * h)
+    let end: CGPoint = CGPoint(x: 1.04 * w, y: (top + slope) * h)
+    let ridge: CGMutablePath = CGMutablePath()
+    ridge.move(to: start)
+    ridge.addCurve(to: end, control1: CGPoint(x: 0.34 * w, y: (top + bend) * h),
+                   control2: CGPoint(x: 0.64 * w, y: (top + slope - bend * 0.6) * h))
+    let alpha: CGFloat = color.cgColor.alpha
+    let weights: [CGFloat] = [0.12, 0.58, 0.08]
+    let colors: [CGColor] = weights.map { weight in
+      color.withAlphaComponent(alpha * weight).cgColor
     }
+    cg.saveGState()
+    cg.addPath(ridge)
+    cg.setLineWidth(0.0016 * w)
+    cg.setStrokeColor(color.cgColor)
+    cg.strokePath()
+    if let light: CGGradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 0.43, 1]) {
+      ridge.addCurve(to: start, control1: CGPoint(x: 0.58 * w, y: end.y + 0.08 * h),
+                     control2: CGPoint(x: 0.25 * w, y: start.y + (bend + 0.08) * h))
+      ridge.closeSubpath()
+      cg.addPath(ridge)
+      cg.clip()
+      cg.drawLinearGradient(light, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    cg.restoreGState()
   }
 
-  private static func drawWhale(_ cg: CGContext, w: CGFloat, h: CGFloat, alpha: CGFloat) {
+  private static func drawWhale(_ cg: CGContext, w: CGFloat, h: CGFloat, color: UIColor) {
     let s: CGFloat = w / 390.0
     let baseY: CGFloat = h * 0.905
     cg.saveGState()
-    cg.setFillColor(UIColor.white.withAlphaComponent(alpha).cgColor)
+    cg.setFillColor(color.cgColor)
     let body: CGMutablePath = CGMutablePath()
     body.move(to: CGPoint(x: 40 * s, y: baseY))
     body.addCurve(to: CGPoint(x: 250 * s, y: baseY - 46 * s),
@@ -183,7 +176,7 @@ enum AppBackdrop {
   }
 
   static func invalidate() {
-    lock.lock(); cache.removeAll(); lock.unlock()
+    cache.removeAllObjects()
   }
 }
 
@@ -197,61 +190,3 @@ private struct SeededRandom {
 }
 
 // MARK: - 背景视图
-
-@available(iOS 26.0, *)
-struct AppBackground: View {
-  @EnvironmentObject private var bg: BackgroundStore
-
-  var body: some View {
-    Group {
-      switch bg.mode {
-      case .photo:
-        if let img: UIImage = bg.photo {
-          Image(uiImage: img)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-        } else {
-          Image(uiImage: AppBackdrop.image(mode: .aurora))
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-        }
-      case .solid:
-        Color(hex: bg.solidHex)
-      case .midnight:
-        Image(uiImage: AppBackdrop.image(mode: .midnight))
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-      case .aurora:
-        Image(uiImage: AppBackdrop.image(mode: .aurora))
-          .resizable()
-          .aspectRatio(contentMode: .fill)
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .clipped()
-    .ignoresSafeArea()
-    .allowsHitTesting(false)
-  }
-}
-
-extension Color {
-  init(hex: String) {
-    let cleaned: String = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-    var value: UInt64 = 0
-    Scanner(string: cleaned).scanHexInt64(&value)
-    let r: Double = Double((value >> 16) & 0xFF) / 255
-    let g: Double = Double((value >> 8) & 0xFF) / 255
-    let b: Double = Double(value & 0xFF) / 255
-    self.init(red: r, green: g, blue: b)
-  }
-}
-
-@available(iOS 26.0, *)
-extension View {
-  /// 页面透出背景（背景作为页面自身背景，确保不被 TabView 的不透明层盖住）
-  func routerBackdrop() -> some View {
-    self
-      .scrollContentBackground(.hidden)
-      .background { AppBackground() }
-  }
-}

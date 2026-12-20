@@ -9,7 +9,14 @@ struct ChatTestView: View {
   @EnvironmentObject private var logs: LogStore
   @State private var input: String = ""
   @State private var messages: [Item] = []
-  @State private var busy: Bool = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var generation: Task<Void, Never>?
+  @State private var modelRequest: Task<Void, Never>?
+  private var busy: Bool { generation != nil }
+  private var loadingModels: Bool { modelRequest != nil }
+  private var canSend: Bool {
+    !loadingModels && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
   @State private var lastMeta: String = ""
   @State private var modelList: [String] = []
   @State private var showModels: Bool = false
@@ -18,8 +25,8 @@ struct ChatTestView: View {
   struct Item: Identifiable {
     let id: String = UUID().uuidString
     let role: String
-    let text: String
-    let meta: String
+    var text: String
+    var meta: String
   }
 
   var body: some View {
@@ -45,6 +52,7 @@ struct ChatTestView: View {
                     .textSelection(.enabled)
                   if !m.meta.isEmpty {
                     Text(m.meta).font(.caption2).foregroundStyle(.secondary)
+                      .routerFeedback(m.meta)
                   }
                 }
                 .padding(12)
@@ -52,8 +60,9 @@ struct ChatTestView: View {
                   RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(m.role == "user"
                           ? Color(red: 0.36, green: 0.60, blue: 1.0).opacity(0.24)
-                          : Color.white.opacity(0.06))
+                          : Color.clear)
                 }
+                .routerSurface(radius: 16)
                 if m.role != "user" { Spacer(minLength: 40) }
               }
               .id(m.id)
@@ -64,20 +73,27 @@ struct ChatTestView: View {
                 Text("思考中…").font(.caption).foregroundStyle(.secondary)
               }
               .padding(12)
+              .routerSurface(radius: 16)
+              .transition(.opacity)
             }
           }
           .padding(16)
+          .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.24), value: messages.count)
+          .animation(.easeOut(duration: 0.16), value: busy)
         }
         .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+        .softScrollEdges()
         .onChange(of: messages.count) { _, _ in
-          if let last = messages.last { withAnimation(.snappy) { proxy.scrollTo(last.id, anchor: .bottom) } }
+          if let last = messages.last {
+            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(last.id, anchor: .bottom) }
+          }
         }
       }
 
       VStack(spacing: 8) {
         if !lastMeta.isEmpty {
-          Text(lastMeta).font(.caption2.monospaced()).foregroundStyle(.secondary)
+          Text(lastMeta).font(.caption.monospaced()).foregroundStyle(.secondary)
+            .routerFeedback(lastMeta)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         HStack(spacing: 8) {
@@ -87,87 +103,165 @@ struct ChatTestView: View {
             .padding(12)
             .glassEffect(.regular, in: .rect(cornerRadius: 14))
           Button {
-            send()
+            if busy { stopGeneration() } else { send() }
           } label: {
-            Image(systemName: "paperplane.fill").font(.system(size: 16, weight: .semibold))
+            Image(systemName: busy ? "stop.fill" : "paperplane.fill")
+              .font(.body.weight(.semibold))
+              .frame(minWidth: 24, minHeight: 24)
           }
           .buttonStyle(.glassProminent)
-          .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .controlSize(.large)
+          .disabled(!busy && !canSend)
+          .accessibilityLabel(busy ? "停止生成" : "发送消息")
+          .routerFeedback(busy)
+          .routerFeedback(!busy && !canSend)
         }
       }
       .padding(12)
       .background(.ultraThinMaterial)
+      .animation(.easeOut(duration: 0.16), value: lastMeta.isEmpty)
     }
     .navigationTitle("聊天测试")
-    .scrollContentBackground(.hidden)
-      .background { AppBackground() }
+    .navigationBarTitleDisplayMode(.inline)
+    .background { AppBackground() }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button("拉取模型列表") {
-            Haptics.tap()
-            Task {
-              modelList = await AIChat.listModels(config: config.config.ai)
-              showModels = !modelList.isEmpty
-              if modelList.isEmpty { lastMeta = "未能拉取模型列表" }
-            }
-          }
-          Button("清空对话") {
+          Button("拉取模型列表") { loadModels() }
+            .disabled(busy || loadingModels)
+          Button("清空对话", role: .destructive) {
             Haptics.warning()
+            generation?.cancel()
+            generation = nil
             messages = []
             lastMeta = ""
           }
+          .disabled(loadingModels || (messages.isEmpty && lastMeta.isEmpty))
         } label: {
-          Image(systemName: "ellipsis.circle")
+          ZStack {
+            Image(systemName: "ellipsis.circle").opacity(loadingModels ? 0 : 1)
+            if loadingModels { ProgressView().controlSize(.small).transition(.opacity) }
+          }
+          .animation(.easeOut(duration: 0.16), value: loadingModels)
         }
+        .disabled(loadingModels)
+        .accessibilityLabel(loadingModels ? "正在拉取模型列表" : "对话操作")
       }
+    }
+    .onDisappear {
+      modelRequest?.cancel()
+      modelRequest = nil
+      if busy { stopGeneration() }
     }
     .sheet(isPresented: $showModels) {
       NavigationStack {
         List(modelList, id: \.self) { id in
-          Button(id) {
+          Button {
             config.config.ai.model = id
             Haptics.success()
             showModels = false
+          } label: {
+            HStack {
+              Text(id)
+              Spacer()
+              if config.config.ai.model == id { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+          }
+          .frame(minHeight: 44)
+          .accessibilityAddTraits(config.config.ai.model == id ? .isSelected : [])
+        }
+        .routerBackdrop()
+        .navigationTitle("选择模型")
+        .navigationSubtitle("共 \(modelList.count) 个模型")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("取消") { showModels = false }
           }
         }
-        .navigationTitle("选择模型（\(modelList.count)）")
       }
     }
+  }
+
+  private func loadModels() {
+    guard !busy, !loadingModels else { return }
+    Haptics.tap()
+    let ai: AIConfig = config.config.ai
+    modelRequest = Task {
+      let models: [String] = await AIChat.listModels(config: ai)
+      guard !Task.isCancelled else { return }
+      modelRequest = nil
+      guard ai == config.config.ai else { return }
+      modelList = models
+      showModels = !models.isEmpty
+      lastMeta = models.isEmpty ? "未能拉取模型列表" : ""
+    }
+  }
+
+  private func stopGeneration() {
+    generation?.cancel()
+    generation = nil
+    guard let index = messages.indices.last, messages[index].role == "assistant" else { return }
+    if messages[index].text.isEmpty { messages.removeLast() }
+    else { messages[index].meta = "已停止" }
+    lastMeta = "已停止生成"
   }
 
   private func send() {
     let text: String = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !busy else { return }
+    guard canSend, !busy else { return }
     Haptics.tap()
     input = ""
+    lastMeta = ""
     messages.append(Item(role: "user", text: text, meta: ""))
-    busy = true
 
-    Task {
-      var turns: [AIChat.Turn] = messages
-        .filter { $0.meta != "failed" }
-        .map { AIChat.Turn(role: $0.role, content: $0.text) }
-      if turns.count > 20 { turns = Array(turns.suffix(20)) }
-      let result: AIChat.Outcome = await AIChat.send(
-        config: config.config.ai, system: config.config.ai.effectiveChatPrompt, turns: turns)
-      busy = false
+    let turns: [AIChat.Turn] = messages.filter { $0.meta != "failed" && $0.meta != "已停止" && !$0.text.isEmpty }
+      .map { AIChat.Turn(role: $0.role, content: $0.text) }
+    let placeholder: Item = Item(role: "assistant", text: "", meta: "生成中…")
+    messages.append(placeholder)
+    let buffer: ChatTestStreamBuffer = ChatTestStreamBuffer()
+    generation = Task {
+      guard !Task.isCancelled else { return }
+      let result: AIChat.Outcome = await AIChat.stream(
+        config: config.config.ai, system: config.config.ai.effectiveChatPrompt, turns: turns, onDelta: { delta in
+          if let value: String = await buffer.append(delta) {
+            await MainActor.run {
+              guard !Task.isCancelled, let index = messages.indices.last, messages[index].id == placeholder.id else { return }
+              messages[index].text = value
+            }
+          }
+        })
+      let partial: String = await buffer.value()
+      guard !Task.isCancelled, let index = messages.indices.last, messages[index].id == placeholder.id else { return }
+      generation = nil
       switch result {
       case .ok(let out):
         Haptics.success()
-        messages.append(Item(role: "assistant", text: out.text, meta: [
-          out.model,
-          out.usage.isEmpty ? nil : out.usage,
-          String(format: "%.2fs", out.latency)
-        ].compactMap { $0 }.joined(separator: " · ")))
-        lastMeta = String(format: "✅ %.2fs · %@", out.latency, out.usage.isEmpty ? out.model : out.usage)
-        logs.add("App 内聊天成功 \(String(format: "%.2fs", out.latency))", level: "ok")
-      case .failed(let err):
+        messages[index].text = out.text
+        messages[index].meta = [out.model, out.usage.isEmpty ? nil : out.usage, String(format: "%.2fs", out.latency)].compactMap { $0 }.joined(separator: " · ")
+        lastMeta = String(format: "✅ 流式 %.2fs · %@", out.latency, out.usage.isEmpty ? out.model : out.usage)
+        logs.add("App 内流式聊天完成 \(String(format: "%.2fs", out.latency))", level: "ok")
+      case .failed(let error):
         Haptics.error()
-        messages.append(Item(role: "assistant", text: "❌ \(err)", meta: "failed"))
-        lastMeta = "❌ \(err)"
-        logs.add("App 内聊天失败: \(err)", level: "error")
+        messages[index].text = partial.isEmpty ? "❌ \(error)" : partial + "\n\n[连接中断，以上为已收到内容]"
+        messages[index].meta = "failed"
+        lastMeta = "❌ \(error)"
+        logs.add("App 内流式聊天失败：\(error)", level: "error")
       }
     }
   }
+}
+
+private actor ChatTestStreamBuffer {
+  private var text: String = ""
+  private var emitted: Date = .distantPast
+
+  func append(_ delta: String) -> String? {
+    text += delta
+    guard Date().timeIntervalSince(emitted) >= 0.05 else { return nil }
+    emitted = Date()
+    return text
+  }
+
+  func value() -> String { text }
 }

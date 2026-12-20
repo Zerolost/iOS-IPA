@@ -42,6 +42,33 @@ final class TDLibClient: @unchecked Sendable {
     if let client { td_json_client_destroy(client) }
   }
 
+  private var pending: [String: CheckedContinuation<JSONValue?, Never>] = [:]
+  private let pendingLock: NSLock = NSLock()
+
+  // 网络型方法：带 @extra 发送，等 receive 循环回包
+  func call(_ object: [String: JSONValue], timeout: TimeInterval = 20) async -> JSONValue? {
+    guard client != nil else { return nil }
+    let extra: String = UUID().uuidString
+    var payload: [String: JSONValue] = object
+    payload["@extra"] = .string(extra)
+    return await withCheckedContinuation { (cont: CheckedContinuation<JSONValue?, Never>) in
+      pendingLock.lock()
+      pending[extra] = cont
+      pendingLock.unlock()
+      send(payload)
+      DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+        self?.resolve(extra, value: nil)
+      }
+    }
+  }
+
+  private func resolve(_ extra: String, value: JSONValue?) {
+    pendingLock.lock()
+    let cont: CheckedContinuation<JSONValue?, Never>? = pending.removeValue(forKey: extra)
+    pendingLock.unlock()
+    cont?.resume(returning: value)
+  }
+
   func send(_ object: [String: JSONValue]) {
     guard let client, let data = try? JSONEncoder().encode(JSONValue.object(object)),
           let json = String(data: data, encoding: .utf8) else { return }
@@ -76,6 +103,10 @@ final class TDLibClient: @unchecked Sendable {
         guard let raw, let data = raw.data(using: .utf8),
               let value: JSONValue = try? JSONDecoder().decode(JSONValue.self, from: data),
               let obj: [String: JSONValue] = value.objectValue else { continue }
+        if let extra: String = obj["@extra"]?.stringValue {
+          self.resolve(extra, value: value)
+          continue
+        }
         let type: String = obj["@type"]?.stringValue ?? ""
         switch type {
         case "updateAuthorizationState":

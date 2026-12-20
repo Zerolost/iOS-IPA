@@ -46,6 +46,9 @@ packages:
   TDLibFramework:
     url: https://github.com/Swiftgram/TDLibFramework.git
     exactVersion: 1.8.69-ad2c1516
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui.git
+    exactVersion: 2.4.1
 
 targets:
   TelegramRouter:
@@ -59,11 +62,16 @@ targets:
           - "**/*.md"
           - "**/Info.plist"
       - path: Resources/Assets.xcassets
+      - path: Resources/RouterPack
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: TelegramRouter
-        PRODUCT_BUNDLE_IDENTIFIER: com.minis.telegramrouter
+        PRODUCT_BUNDLE_IDENTIFIER: app.carambola5307.spinach7929
         INFOPLIST_FILE: Resources/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Sandbox/TelegramRouter-Bridging-Header.h
+        OTHER_LDFLAGS: "-ObjC"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "1.0.0"
@@ -72,6 +80,8 @@ targets:
         product: SwiftZip
       - package: TDLibFramework
         product: TDLibFramework
+      - package: MarkdownUI
+        product: MarkdownUI
 
 schemes:
   TelegramRouter:

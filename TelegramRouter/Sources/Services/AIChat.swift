@@ -1,10 +1,19 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-// OpenAI 兼容对话，用于模型可行性测试
 struct AIChat {
   struct Turn: Sendable {
     let role: String
     let content: String
+    let images: [String]
+
+    init(role: String, content: String, images: [String] = []) {
+      self.role = role
+      self.content = content
+      self.images = images
+    }
   }
 
   struct Reply: Sendable {
@@ -12,9 +21,17 @@ struct AIChat {
     let model: String
     let latency: Double
     let usage: String
+    let finishReason: String
+
+    init(text: String, model: String, latency: Double, usage: String, finishReason: String = "") {
+      self.text = text
+      self.model = model
+      self.latency = latency
+      self.usage = usage
+      self.finishReason = finishReason
+    }
   }
 
-  // String 不遵循 Error，用显式结果类型
   enum Outcome: Sendable {
     case ok(Reply)
     case failed(String)
@@ -23,79 +40,127 @@ struct AIChat {
   static func endpoint(_ config: AIConfig) -> URL? {
     let base: String = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
       .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    guard !base.isEmpty else { return nil }
-    return URL(string: base + "/chat/completions")
+    guard !base.isEmpty, let url: URL = URL(string: base + "/chat/completions"),
+          url.host != nil, ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+          url.user == nil, url.password == nil else { return nil }
+    return url
   }
 
   static func send(config: AIConfig, system: String, turns: [Turn]) async -> Outcome {
+    await stream(config: config, system: system, turns: turns, onDelta: { (_: String) async in })
+  }
+
+  static func stream(config: AIConfig, system: String, turns: [Turn], onDelta: @escaping @Sendable (String) async -> Void) async -> Outcome {
     guard !config.apiKey.isEmpty else { return .failed("未配置 API Key，请到设置里填写") }
     guard let url: URL = endpoint(config) else { return .failed("Base URL 无效") }
     let started: Date = Date()
-
-    var messages: [JSONValue] = []
-    if !system.isEmpty {
-      messages.append(.object(["role": .string("system"), "content": .string(system)]))
-    }
-    for t in turns {
-      messages.append(.object(["role": .string(t.role), "content": .string(t.content)]))
-    }
-    let body: JSONValue = .obj([
-      ("model", .string(config.model)),
-      ("temperature", .double(config.temperature)),
-      ("max_tokens", .int(Int64(max(64, config.chatMaxTokens)))),
-      ("messages", .array(messages))
-    ])
-
-    guard let httpBody: Data = try? JSONEncoder().encode(body) else { return .failed("请求构造失败") }
-    var req: URLRequest = URLRequest(url: url)
-    req.httpMethod = "POST"
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-    req.httpBody = httpBody
-    req.timeoutInterval = Double(max(15, config.timeout))
-
+    let connection: AIStreamConnection = AIStreamConnection()
     do {
-      let (data, response) = try await URLSession.shared.data(for: req)
-      let latency: Double = Date().timeIntervalSince(started)
-      let status: Int = (response as? HTTPURLResponse)?.statusCode ?? 0
-      let root: [String: JSONValue]? = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue
-
-      guard (200...299).contains(status) else {
-        let detail: String = root?["error"]?.objectValue?["message"]?.stringValue
-          ?? String(data: data.prefix(300), encoding: .utf8) ?? ""
-        return .failed("HTTP \(status) · \(detail)")
-      }
-      guard let choices: [JSONValue] = root?["choices"]?.arrayValue,
-            let message: [String: JSONValue] = choices.first?.objectValue?["message"]?.objectValue,
-            let content: String = message["content"]?.stringValue,
-            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        return .failed("响应里没有内容，可能是模型名错误或该端点不支持 /chat/completions")
-      }
-
-      var usageText: String = ""
-      if let usage: [String: JSONValue] = root?["usage"]?.objectValue {
-        let p: Int64 = usage["prompt_tokens"]?.intValue ?? 0
-        let c: Int64 = usage["completion_tokens"]?.intValue ?? 0
-        usageText = "\(p) → \(c) tokens"
-      }
-      let modelName: String = root?["model"]?.stringValue ?? config.model
-      return .ok(Reply(text: content, model: modelName, latency: latency, usage: usageText))
+      let body: Data = try requestBody(config: config, system: system, turns: turns)
+      var request: URLRequest = URLRequest(url: url)
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+      request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+      request.httpBody = body
+      request.timeoutInterval = Double(max(15, config.timeout))
+      let reply: Reply = try await withTaskCancellationHandler(operation: {
+        var parser: AIStreamSSEParser = AIStreamSSEParser()
+        var accumulator: AIStreamAccumulator = AIStreamAccumulator()
+        var status: Int = 0
+        var isSSE: Bool = false
+        var errorBody: Data = Data()
+        for try await event: AIStreamNetworkEvent in connection.open(request) {
+          try Task.checkCancellation()
+          switch event {
+          case .response(let code, let type):
+            status = code
+            isSSE = type.lowercased().contains("text/event-stream")
+          case .data(let data):
+            if !(200...299).contains(status) || !isSSE {
+              errorBody.append(data.prefix(max(0, 16384 - errorBody.count)))
+              if errorBody.count >= 16384 { throw AIStreamFailure(message: "HTTP \(status) · 提供商没有返回 SSE 流") }
+              continue
+            }
+            let events: [String] = try parser.append(data)
+            for payload: String in events {
+              let delta: String = try accumulator.consume(payload)
+              if !delta.isEmpty { await onDelta(delta) }
+            }
+            if accumulator.done { break }
+          }
+        }
+        try Task.checkCancellation()
+        guard (200...299).contains(status), isSSE else {
+          let root: JSONValue? = try? JSONDecoder().decode(JSONValue.self, from: errorBody)
+          let detail: String = root?.objectValue?["error"]?.objectValue?["message"]?.stringValue ?? "提供商必须支持 stream:true / text/event-stream"
+          throw AIStreamFailure(message: "HTTP \(status) · \(String(detail.prefix(400)))")
+        }
+        for payload: String in try parser.finish() {
+          let delta: String = try accumulator.consume(payload)
+          if !delta.isEmpty { await onDelta(delta) }
+        }
+        try accumulator.validateEnd()
+        return Reply(text: accumulator.text, model: accumulator.model.isEmpty ? config.model : accumulator.model,
+          latency: Date().timeIntervalSince(started), usage: accumulator.usage, finishReason: accumulator.finishReason)
+      }, onCancel: { connection.cancel() })
+      connection.cancel()
+      return .ok(reply)
+    } catch is CancellationError {
+      connection.cancel()
+      return .failed("已取消")
     } catch {
-      return .failed("网络错误: \(error.localizedDescription)")
+      connection.cancel()
+      if Task.isCancelled { return .failed("已取消") }
+      let message: String = (error as? AIStreamFailure)?.message ?? "AI 流式连接失败，请检查网络或提供商"
+      return .failed(message.replacingOccurrences(of: config.apiKey, with: "[redacted]"))
     }
   }
 
-  // 拉模型列表，用于测试端点是否可用
+  static func requestBody(config: AIConfig, system: String, turns: [Turn]) throws -> Data {
+    var messages: [JSONValue] = []
+    if !system.isEmpty { messages.append(.object(["role": .string("system"), "content": .string(system)])) }
+    var totalImageBytes: Int = 0
+    for turn: Turn in turns {
+      guard ["system", "user", "assistant"].contains(turn.role), turn.images.count <= 4 else {
+        throw AIStreamFailure(message: "消息角色或图片数量无效")
+      }
+      var content: JSONValue = .string(turn.content)
+      if !turn.images.isEmpty {
+        var parts: [JSONValue] = [.object(["type": .string("text"), "text": .string(turn.content)])]
+        for image: String in turn.images {
+          guard image.hasPrefix("data:image/jpeg;base64,") || image.hasPrefix("data:image/png;base64,") || image.hasPrefix("data:image/webp;base64,"),
+                image.utf8.count <= 2_800_000,
+                let comma: String.Index = image.firstIndex(of: ","),
+                Data(base64Encoded: String(image[image.index(after: comma)...])) != nil else {
+            throw AIStreamFailure(message: "图片必须是经过限容的 image data URL")
+          }
+          totalImageBytes += image.utf8.count
+          guard totalImageBytes <= 8_000_000 else { throw AIStreamFailure(message: "图片输入超过安全大小限制") }
+          parts.append(.object(["type": .string("image_url"), "image_url": .object(["url": .string(image), "detail": .string("low")])]))
+        }
+        content = .array(parts)
+      }
+      messages.append(.object(["role": .string(turn.role), "content": content]))
+    }
+    let body: JSONValue = .object([
+      "model": .string(config.model), "temperature": .double(config.temperature),
+      "max_tokens": .int(Int64(max(64, min(16384, config.chatMaxTokens)))),
+      "stream": .bool(true), "messages": .array(messages)
+    ])
+    return try JSONEncoder().encode(body)
+  }
+
   static func listModels(config: AIConfig) async -> [String] {
     guard !config.apiKey.isEmpty, let url: URL = endpoint(config) else { return [] }
     let modelsURL: URL = url.deletingLastPathComponent().appendingPathComponent("models")
-    var req: URLRequest = URLRequest(url: modelsURL)
-    req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-    req.timeoutInterval = 15
-    guard let (data, response) = try? await URLSession.shared.data(for: req),
+    var request: URLRequest = URLRequest(url: modelsURL)
+    request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 15
+    guard let (data, response) = try? await URLSession.shared.data(for: request),
           (response as? HTTPURLResponse)?.statusCode == 200,
           let root: [String: JSONValue] = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue,
           let items: [JSONValue] = root["data"]?.arrayValue else { return [] }
-    return items.compactMap { $0.objectValue?["id"]?.stringValue }.sorted()
+    return items.compactMap { (item: JSONValue) -> String? in item.objectValue?["id"]?.stringValue }.sorted()
   }
 }

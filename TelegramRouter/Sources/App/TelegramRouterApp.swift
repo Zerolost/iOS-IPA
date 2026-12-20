@@ -15,6 +15,7 @@ struct TelegramRouterApp: App {
         .environmentObject(state.engine)
         .environmentObject(state.account)
         .environmentObject(state.background)
+        .environmentObject(state.mcp)
     }
   }
 }
@@ -26,6 +27,7 @@ final class AppState: ObservableObject {
   let engine: RouterEngine
   let account: MTProtoAccount
   let background: BackgroundStore
+  let mcp: MCPService
 
   init() {
     let config: ConfigStore = ConfigStore()
@@ -34,8 +36,11 @@ final class AppState: ObservableObject {
     configStore = config
     logs = log
     account = mtp
-    background = BackgroundStore()
+    background = BackgroundStore.shared
     engine = RouterEngine(configStore: config, logs: log, account: mtp)
+    mcp = MCPService()
+    mcp.attach(engine: engine, config: config)
+    mcp.startIfNeeded()
     // 冷启动即开启静音音频保活，不等视图出现
     engine.keepAlive.start()
     // 已启用个人账号则恢复会话
