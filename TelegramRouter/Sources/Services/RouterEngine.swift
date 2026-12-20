@@ -104,7 +104,7 @@ final class RouterEngine: ObservableObject {
   // 监听频道的轮询
   var watchTask: Task<Void, Never>?
   var watchSeen: Set<String> = []
-  private var watchWatch: Int = 0
+  var watchWatch: Int = 0
 
   // 等待密码的压缩包：chatId -> (fileId, fileName, destinationId)
   var pendingPassword: [Int64: PendingArchive] = [:]

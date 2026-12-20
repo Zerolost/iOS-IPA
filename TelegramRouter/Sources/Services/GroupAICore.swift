@@ -192,6 +192,11 @@ struct GroupAIDirectiveParser {
   let chatId: Int64
   let messages: [GroupAIEvent]
 
+  init(chatId: Int64, messages: [GroupAIEvent]) {
+    self.chatId = chatId
+    self.messages = messages
+  }
+
   mutating func append(_ delta: String) throws -> String {
     if decision != nil { return delta }
     header += delta
